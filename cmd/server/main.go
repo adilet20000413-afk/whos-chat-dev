@@ -64,6 +64,7 @@ func main() {
  mux.HandleFunc("/api/messages",a.messages)
  mux.HandleFunc("/api/revisions",a.revisions)
  mux.HandleFunc("/api/media",a.media)
+ mux.HandleFunc("/api/revision-media",a.revisionMedia)
  mux.Handle("/",http.FileServer(http.Dir("web")))
  port:=os.Getenv("PORT"); if port=="" {port="8080"}
  srv:=&http.Server{Addr:":"+port,Handler:securityHeaders(mux),ReadHeaderTimeout:5*time.Second,IdleTimeout:60*time.Second}
@@ -189,14 +190,14 @@ func (a *App) messages(w http.ResponseWriter,r *http.Request){if !a.authorize(w,
 func (a *App) revisions(w http.ResponseWriter,r *http.Request){
  if !a.authorize(w,r){return}
  cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64);if err!=nil{http.Error(w,"invalid chat_id",400);return}
- rows,err:=a.db.Query(r.Context(),`SELECT v.id,v.telegram_message_id,v.sender_name,v.direction,v.text,v.media_kind,v.captured_at
+ rows,err:=a.db.Query(r.Context(),`SELECT v.id,v.telegram_message_id,v.sender_name,v.direction,v.text,v.media_kind,v.media_file_id,v.captured_at
  FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id
  WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE
  ORDER BY v.captured_at ASC LIMIT 2000`,cid)
  if err!=nil{http.Error(w,"database error",500);return};defer rows.Close()
  out:=[]map[string]any{}
- for rows.Next(){var id,mid int64;var sender,dir,body,kind string;var at time.Time
-  if rows.Scan(&id,&mid,&sender,&dir,&body,&kind,&at)==nil{out=append(out,map[string]any{"id":id,"telegram_message_id":mid,"sender":sender,"direction":dir,"text":body,"media_kind":kind,"captured_at":at})}
+ for rows.Next(){var id,mid int64;var sender,dir,body,kind,fileID string;var at time.Time
+  if rows.Scan(&id,&mid,&sender,&dir,&body,&kind,&fileID,&at)==nil{out=append(out,map[string]any{"id":id,"telegram_message_id":mid,"sender":sender,"direction":dir,"text":body,"media_kind":kind,"media_file_id":fileID,"captured_at":at})}
  }
  writeJSON(w,200,out)
 }
@@ -237,4 +238,16 @@ func (a *App) downloadTelegramMedia(ctx context.Context,fileID string)([]byte,st
  data,err:=io.ReadAll(io.LimitReader(fr.Body,(20<<20)+1));if err!=nil{return nil,"",err}
  if len(data)>20<<20{return nil,"",fmt.Errorf("media exceeds 20 MiB Bot API download limit")}
  return data,fr.Header.Get("Content-Type"),nil
+}
+
+func (a *App) revisionMedia(w http.ResponseWriter,r *http.Request){
+ if r.Method!=http.MethodGet {http.Error(w,"method not allowed",405);return}
+ if !a.authorize(w,r){return}
+ rid,err:=strconv.ParseInt(r.URL.Query().Get("revision_id"),10,64);if err!=nil{http.Error(w,"invalid revision_id",400);return}
+ var fileID,mime string;var data []byte
+ err=a.db.QueryRow(r.Context(),`SELECT v.media_file_id,COALESCE(v.media_mime_type,''),v.media_bytes FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE v.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND v.media_file_id<>''`,rid).Scan(&fileID,&mime,&data)
+ if err!=nil{http.Error(w,"revision media not found",404);return}
+ if len(data)==0 {data,detected,downloadErr:=a.downloadTelegramMedia(r.Context(),fileID);if downloadErr!=nil{http.Error(w,"archived revision media unavailable",502);return};if mime==""{mime=detected}}
+ if mime==""{mime="application/octet-stream"}
+ w.Header().Set("Content-Type",mime);w.Header().Set("Cache-Control","private, max-age=300");w.Header().Set("Content-Length",strconv.Itoa(len(data)));_,_=w.Write(data)
 }
