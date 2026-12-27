@@ -39,3 +39,8 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_chats_account_last ON chats(account_id,last_message_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_sent ON messages(chat_id,sent_at);
+
+-- Expand stored Telegram message types without breaking existing installations.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_file_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_mime_type TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_is_animated BOOLEAN NOT NULL DEFAULT FALSE;
