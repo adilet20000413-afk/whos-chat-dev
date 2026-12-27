@@ -67,3 +67,5 @@ CREATE INDEX IF NOT EXISTS idx_message_revisions_message ON message_revisions(ac
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_bytes BYTEA;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_captured_at TIMESTAMPTZ;
 ALTER TABLE message_revisions ADD COLUMN IF NOT EXISTS media_bytes BYTEA;
+
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
