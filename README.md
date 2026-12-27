@@ -22,6 +22,8 @@ WHO'S CHAT — Telegram Business аккаунт ээлеринин ачык ма
 - Архивделген медиа үчүн Telegram file_id жеткиликсиз болуп калса да иштей турган сервердик media proxy.
 - Өчүрүлгөн билдирүүнүн өзүнчө убакыт белгиси жана мурунку редакциялардын атомдук тарыхы.
 - Анимацияланган TGS стикерлерин Mini App ичинде Lottie аркылуу көрсөтүү.
+- Telegram менюсунда Mini App үчүн өзүнчө «Архив» кирүү баскычы; боттун reply-клавиатурасындагы эки баскыч өзгөрбөйт.
+- Мурунку редакциялардагы тиркелген медиа да архив тарыхынан ачылат.
 - Аккаунттар боюнча бөлүнгөн чат жана билдирүү тизмеси.
 
 ## Telegram чектөөлөрү
@@ -32,7 +34,7 @@ Telegram Business Bot API Telegram өзү жөнөткөн уруксаттуу 
 2. .env.example файлын .env кылып көчүрүңүз.
 3. BOT_TOKEN, WEBHOOK_SECRET, сандык ADMIN_TELEGRAM_ID, DATABASE_URL жана POSTGRES_PASSWORD толтуруңуз. Сырсөздөрдү GitHub'га commit кылбаңыз.
 4. docker compose up --build -d иштетиңиз. Сервер migrations/001_init.sql миграциясын автоматтык аткарат.
-5. BotFather'да Telegram Business режимин күйгүзүп, Mini App URL'ди HTTPS менен коюңуз.
+5. BotFather'да Telegram Business режимин күйгүзүп, доменди каттаңыз. MINI_APP_URL HTTPS дареги коюлса, сервер Telegram менюсунда өзүнчө «Архив» Web App баскычын автоматтык орнотот; боттун эки негизги баскычы өзгөрбөйт.
 6. PUBLIC_WEBHOOK_URL=https://your-domain/telegram/webhook коюп, BOT_TOKEN жана WEBHOOK_SECRET менен sh scripts/set-webhook.sh иштетиңиз.
 7. Mini App'ты Telegram ичинен администратор аккаунту менен ачыңыз.
 
