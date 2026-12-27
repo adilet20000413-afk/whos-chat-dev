@@ -110,10 +110,14 @@ func (a *App) handleOwnerCommand(ctx context.Context,m TGMessage){
   _,_ = a.db.Exec(ctx,`UPDATE business_accounts SET sharing_enabled=FALSE,updated_at=NOW() WHERE owner_user_id=$1`,m.From.ID)
   a.sendTelegram(m.Chat.ID,"Бөлүшүү токтотулду. Жаңы билдирүүлөр мындан ары сакталбайт.")
  case "/start":
-  a.sendTelegram(m.Chat.ID,"WHO'S CHAT\nАккаунтуңузду Telegram Business жөндөөлөрүнөн өзүңүз туташтырыңыз. Учурда туташкан аккаунттарыңыздын уруксат берилген чаттарын архивдөөгө макул болсоңуз /share, токтотуу үчүн /stop_share жазыңыз.")
+  a.sendTelegram(m.Chat.ID,"WHO'S CHAT\nЛичный архив сообщений Telegram Business. Подключите аккаунт и отдельно подтвердите согласие командой /share.")
+ case "подключить":
+  a.sendTelegram(m.Chat.ID,"Чтобы подключить аккаунт:\\n1. Откройте настройки Telegram Business.\\n2. Перейдите в раздел «Чат-боты» и подключите @WhosChatBot.\\n3. Разрешите доступ к сообщениям.\\n4. Вернитесь сюда и отправьте /share для добровольного включения архива.")
+ case "как работает бот":
+  a.sendTelegram(m.Chat.ID,"WHO'S CHAT сохраняет только те сообщения и медиа, которые Telegram передаёт боту после подключения и после вашего согласия /share. Архив доступен только администратору Mini App. Команда /stop_share сразу прекращает дальнейшее сохранение.")
  }
 }
-func (a *App) sendTelegram(chatID int64,text string){b,_:=json.Marshal(map[string]any{"chat_id":chatID,"text":text});req,err:=http.NewRequest("POST","https://api.telegram.org/bot"+a.token+"/sendMessage",strings.NewReader(string(b)));if err!=nil{return};req.Header.Set("Content-Type","application/json");c:=&http.Client{Timeout:8*time.Second};resp,err:=c.Do(req);if err==nil{resp.Body.Close()}}
+func (a *App) sendTelegram(chatID int64,text string){keyboard:=map[string]any{"keyboard":[][]map[string]string{{{"text":"Подключить"}},{{"text":"Как работает бот"}}},"resize_keyboard":true,"is_persistent":true};b,_:=json.Marshal(map[string]any{"chat_id":chatID,"text":text,"reply_markup":keyboard});req,err:=http.NewRequest("POST","https://api.telegram.org/bot"+a.token+"/sendMessage",strings.NewReader(string(b)));if err!=nil{return};req.Header.Set("Content-Type","application/json");c:=&http.Client{Timeout:8*time.Second};resp,err:=c.Do(req);if err==nil{resp.Body.Close()}}
 func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)error{
  var accountID,ownerID int64
  err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE`,m.BusinessConnectionID).Scan(&accountID,&ownerID)
