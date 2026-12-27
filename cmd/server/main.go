@@ -28,7 +28,7 @@ type App struct { db *pgxpool.Pool; token, webhookSecret, adminID string }
 type TGUser struct { ID int64 `json:"id"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
 type TGChat struct { ID int64 `json:"id"`; Type string `json:"type"`; Title string `json:"title"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
 type TGMessage struct {
- MessageID int64 `json:"message_id"`; Date int64 `json:"date"`; Text string `json:"text"`; Caption string `json:"caption"`; Chat TGChat `json:"chat"`; From *TGUser `json:"from"`
+ MessageID int64 `json:"message_id"`; Date int64 `json:"date"`; Text string `json:"text"`; Caption string `json:"caption"`; Chat TGChat `json:"chat"`; From *TGUser `json:"from"`; BusinessConnectionID string `json:"business_connection_id"`
  Photo []struct{FileID string `json:"file_id"`} `json:"photo"`
  Video *struct{FileID string `json:"file_id"`} `json:"video"`
  Document *struct{FileID string `json:"file_id"`} `json:"document"`
