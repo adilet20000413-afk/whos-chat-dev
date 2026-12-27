@@ -62,3 +62,8 @@ CREATE TABLE IF NOT EXISTS message_revisions (
  event_type TEXT NOT NULL DEFAULT 'edited'
 );
 CREATE INDEX IF NOT EXISTS idx_message_revisions_message ON message_revisions(account_id,chat_id,telegram_message_id,captured_at);
+
+-- Keep a private copy of media bytes so deleted Telegram files remain viewable.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_bytes BYTEA;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_captured_at TIMESTAMPTZ;
+ALTER TABLE message_revisions ADD COLUMN IF NOT EXISTS media_bytes BYTEA;
