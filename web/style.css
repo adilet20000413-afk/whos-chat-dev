@@ -6,3 +6,5 @@
 .mediaLink{display:inline-block;padding:10px 12px;margin-top:8px;border-radius:10px;background:rgba(80,130,180,.15);color:inherit}
 .mediaInfo{white-space:pre-wrap;margin-top:6px}
 .messageText{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.bubble.deleted{opacity:.78;border-style:dashed}.bubble.deleted .stamp{color:#b05b55}
