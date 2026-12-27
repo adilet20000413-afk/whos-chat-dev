@@ -9,6 +9,7 @@ import (
  "encoding/hex"
  "encoding/json"
  "errors"
+ "fmt"
  "path/filepath"
  "io"
  "log"
@@ -31,9 +32,16 @@ type TGMessage struct {
  MessageID int64 `json:"message_id"`; Date int64 `json:"date"`; Text string `json:"text"`; Caption string `json:"caption"`; Chat TGChat `json:"chat"`; From *TGUser `json:"from"`; BusinessConnectionID string `json:"business_connection_id"`
  Photo []struct{FileID string `json:"file_id"`} `json:"photo"`
  Video *struct{FileID string `json:"file_id"`} `json:"video"`
- Document *struct{FileID string `json:"file_id"`} `json:"document"`
+ VideoNote *struct{FileID string `json:"file_id"`} `json:"video_note"`
+ Animation *struct{FileID string `json:"file_id"`} `json:"animation"`
+ Sticker *struct{FileID string `json:"file_id"`; Emoji string `json:"emoji"`; IsAnimated bool `json:"is_animated"`; IsVideo bool `json:"is_video"`} `json:"sticker"`
+ Document *struct{FileID string `json:"file_id"`; FileName string `json:"file_name"`; MimeType string `json:"mime_type"`} `json:"document"`
  Voice *struct{FileID string `json:"file_id"`} `json:"voice"`
- Audio *struct{FileID string `json:"file_id"`} `json:"audio"`
+ Audio *struct{FileID string `json:"file_id"`; Title string `json:"title"`; Performer string `json:"performer"`} `json:"audio"`
+ Location *struct{Latitude float64 `json:"latitude"`; Longitude float64 `json:"longitude"`} `json:"location"`
+ Venue *struct{Title string `json:"title"`; Address string `json:"address"`; Location struct{Latitude float64 `json:"latitude"`; Longitude float64 `json:"longitude"`} `json:"location"`} `json:"venue"`
+ Contact *struct{PhoneNumber string `json:"phone_number"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"`} `json:"contact"`
+})
 }
 type BusinessConnection struct { ID string `json:"id"`; User TGUser `json:"user"`; IsEnabled bool `json:"is_enabled"`; Rights struct { CanReply bool `json:"can_reply"`; CanReadMessages bool `json:"can_read_messages"` } `json:"rights"` }
 type DeletedBusinessMessages struct { BusinessConnectionID string `json:"business_connection_id"`; Chat TGChat `json:"chat"`; MessageIDs []int64 `json:"message_ids"` }
@@ -113,7 +121,18 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  if err!=nil{return err}
  title:=strings.TrimSpace(m.Chat.Title);if title==""{title=strings.TrimSpace(m.Chat.FirstName+" "+m.Chat.LastName)}
  body:=m.Text;if body==""{body=m.Caption};kind,file:="",""
- if len(m.Photo)>0{kind="photo";file=m.Photo[len(m.Photo)-1].FileID};if m.Video!=nil{kind="video";file=m.Video.FileID};if m.Document!=nil{kind="document";file=m.Document.FileID};if m.Voice!=nil{kind="voice";file=m.Voice.FileID};if m.Audio!=nil{kind="audio";file=m.Audio.FileID}
+ // Preserve Telegram's original media type so the Mini App can render it appropriately.
+ if len(m.Photo)>0{kind="photo";file=m.Photo[len(m.Photo)-1].FileID}
+ if m.Video!=nil{kind="video";file=m.Video.FileID}
+ if m.VideoNote!=nil{kind="video_note";file=m.VideoNote.FileID}
+ if m.Animation!=nil{kind="animation";file=m.Animation.FileID}
+ if m.Sticker!=nil{kind="sticker";file=m.Sticker.FileID;if body==""{body=m.Sticker.Emoji}}
+ if m.Document!=nil{kind="document";file=m.Document.FileID;if body==""{body=m.Document.FileName}}
+ if m.Voice!=nil{kind="voice";file=m.Voice.FileID}
+ if m.Audio!=nil{kind="audio";file=m.Audio.FileID;if body==""{body=strings.TrimSpace(m.Audio.Performer+" — "+m.Audio.Title)}}
+ if m.Location!=nil{kind="location";body=fmt.Sprintf("📍 %.6f, %.6f",m.Location.Latitude,m.Location.Longitude)}
+ if m.Venue!=nil{kind="venue";body="📍 "+m.Venue.Title+" — "+m.Venue.Address}
+ if m.Contact!=nil{kind="contact";body="👤 "+strings.TrimSpace(m.Contact.FirstName+" "+m.Contact.LastName)+" "+m.Contact.PhoneNumber}
  var chatID int64
  err=a.db.QueryRow(ctx,`INSERT INTO chats(account_id,telegram_chat_id,chat_type,title,username,last_message_text,last_message_at) VALUES($1,$2,$3,$4,$5,$6,to_timestamp($7)) ON CONFLICT(account_id,telegram_chat_id) DO UPDATE SET chat_type=EXCLUDED.chat_type,title=EXCLUDED.title,username=EXCLUDED.username,last_message_text=EXCLUDED.last_message_text,last_message_at=EXCLUDED.last_message_at RETURNING id`,accountID,m.Chat.ID,m.Chat.Type,title,m.Chat.Username,body,m.Date).Scan(&chatID);if err!=nil{return err}
  var senderID any;sender:="";direction:="incoming"
