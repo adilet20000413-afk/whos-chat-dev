@@ -29,6 +29,7 @@ type App struct { db *pgxpool.Pool; token, webhookSecret, adminID string }
 type TGUser struct { ID int64 `json:"id"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
 type TGChat struct { ID int64 `json:"id"`; Type string `json:"type"`; Title string `json:"title"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
 type TGMessage struct {
+ HasProtectedContent bool `json:"has_protected_content"`; ReplyToMessage *TGMessage `json:"reply_to_message"`
  MessageID int64 `json:"message_id"`; Date int64 `json:"date"`; Text string `json:"text"`; Caption string `json:"caption"`; Chat TGChat `json:"chat"`; From *TGUser `json:"from"`; BusinessConnectionID string `json:"business_connection_id"`
  Photo []struct{FileID string `json:"file_id"`} `json:"photo"`
  Video *struct{FileID string `json:"file_id"`} `json:"video"`
@@ -124,34 +125,35 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE`,m.BusinessConnectionID).Scan(&accountID,&ownerID)
  if err!=nil{return err}
  title:=strings.TrimSpace(m.Chat.Title);if title==""{title=strings.TrimSpace(m.Chat.FirstName+" "+m.Chat.LastName)}
- body:=m.Text;if body==""{body=m.Caption};kind,file:="",""
+ body:=m.Text;if body==""{body=m.Caption};kind,file:="",""; fileName,mimeType:="",""; animated:=false
  // Preserve Telegram's original media type so the Mini App can render it appropriately.
  if len(m.Photo)>0{kind="photo";file=m.Photo[len(m.Photo)-1].FileID}
  if m.Video!=nil{kind="video";file=m.Video.FileID}
  if m.VideoNote!=nil{kind="video_note";file=m.VideoNote.FileID}
  if m.Animation!=nil{kind="animation";file=m.Animation.FileID}
- if m.Sticker!=nil{kind="sticker";if m.Sticker.IsVideo{kind="sticker_video"}else if m.Sticker.IsAnimated{kind="sticker_animated"};file=m.Sticker.FileID;if body==""{body=m.Sticker.Emoji}}
- if m.Document!=nil{kind="document";file=m.Document.FileID;if body==""{body=m.Document.FileName}}
- if m.Voice!=nil{kind="voice";file=m.Voice.FileID}
- if m.Audio!=nil{kind="audio";file=m.Audio.FileID;if body==""{body=strings.TrimSpace(m.Audio.Performer+" — "+m.Audio.Title)}}
+ if m.Sticker!=nil{kind="sticker";if m.Sticker.IsVideo{kind="sticker_video"}else if m.Sticker.IsAnimated{kind="sticker_animated";animated=true};file=m.Sticker.FileID;if body==""{body=m.Sticker.Emoji}}
+ if m.Document!=nil{kind="document";file=m.Document.FileID;fileName=m.Document.FileName;mimeType=m.Document.MimeType;if body==""{body=m.Document.FileName}}
+ if m.Voice!=nil{kind="voice";file=m.Voice.FileID;mimeType="audio/ogg"}
+ if m.Audio!=nil{kind="audio";file=m.Audio.FileID;mimeType="audio/mpeg";if body==""{body=strings.TrimSpace(m.Audio.Performer+" — "+m.Audio.Title)}}
  if m.Location!=nil{kind="location";body=fmt.Sprintf("📍 %.6f, %.6f",m.Location.Latitude,m.Location.Longitude)}
  if m.Venue!=nil{kind="venue";body="📍 "+m.Venue.Title+" — "+m.Venue.Address}
  if m.Contact!=nil{kind="contact";body="👤 "+strings.TrimSpace(m.Contact.FirstName+" "+m.Contact.LastName)+" "+m.Contact.PhoneNumber}
+ mediaBytes,detectedMIME,mediaErr:=a.downloadTelegramMedia(ctx,file); if mediaErr!=nil { log.Printf("media archive skipped for message %d: %v",m.MessageID,mediaErr) }; if mimeType=="" {mimeType=detectedMIME}
  var chatID int64
  err=a.db.QueryRow(ctx,`INSERT INTO chats(account_id,telegram_chat_id,chat_type,title,username,last_message_text,last_message_at) VALUES($1,$2,$3,$4,$5,$6,to_timestamp($7)) ON CONFLICT(account_id,telegram_chat_id) DO UPDATE SET chat_type=EXCLUDED.chat_type,title=EXCLUDED.title,username=EXCLUDED.username,last_message_text=EXCLUDED.last_message_text,last_message_at=EXCLUDED.last_message_at RETURNING id`,accountID,m.Chat.ID,m.Chat.Type,title,m.Chat.Username,body,m.Date).Scan(&chatID);if err!=nil{return err}
  var senderID any;sender:="";direction:="incoming"
  if m.From!=nil{senderID=m.From.ID;sender=strings.TrimSpace(m.From.FirstName+" "+m.From.LastName);if sender==""{sender=m.From.Username};if m.From.ID==ownerID{direction="outgoing"}}
  var editedAt any;if edited {
   // Save the previous snapshot before applying the edited Telegram message.
-  _,err=a.db.Exec(ctx,`INSERT INTO message_revisions(account_id,chat_id,telegram_message_id,sender_name,direction,text,media_kind,media_file_id,sent_at,event_type)
-   SELECT account_id,chat_id,telegram_message_id,sender_name,direction,text,media_kind,media_file_id,sent_at,'edited'
+  _,err=a.db.Exec(ctx,`INSERT INTO message_revisions(account_id,chat_id,telegram_message_id,sender_name,direction,text,media_kind,media_file_id,media_file_name,media_mime_type,media_is_animated,media_bytes,sent_at,event_type)
+   SELECT account_id,chat_id,telegram_message_id,sender_name,direction,text,media_kind,media_file_id,media_file_name,media_mime_type,media_is_animated,media_bytes,sent_at,'edited'
    FROM messages WHERE account_id=$1 AND chat_id=$2 AND telegram_message_id=$3
-   AND (text IS DISTINCT FROM $4 OR media_kind IS DISTINCT FROM $5 OR media_file_id IS DISTINCT FROM $6)`,
-   accountID,chatID,m.MessageID,body,kind,file)
+   AND (text IS DISTINCT FROM $4 OR media_kind IS DISTINCT FROM $5 OR media_file_id IS DISTINCT FROM $6 OR media_file_name IS DISTINCT FROM $7 OR media_mime_type IS DISTINCT FROM $8 OR media_is_animated IS DISTINCT FROM $9)`,
+   accountID,chatID,m.MessageID,body,kind,file,fileName,mimeType,animated)
   if err!=nil{return err}
   editedAt=time.Now()
  }
- _,err=a.db.Exec(ctx,`INSERT INTO messages(account_id,chat_id,telegram_message_id,sender_user_id,sender_name,direction,text,media_kind,media_file_id,sent_at,edited_at,is_deleted) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,to_timestamp($10),$11,FALSE) ON CONFLICT(account_id,chat_id,telegram_message_id) DO UPDATE SET text=EXCLUDED.text,media_kind=EXCLUDED.media_kind,media_file_id=EXCLUDED.media_file_id,edited_at=CASE WHEN $11::timestamptz IS NULL THEN messages.edited_at ELSE NOW() END,is_deleted=FALSE`,accountID,chatID,m.MessageID,senderID,sender,direction,body,kind,file,m.Date,editedAt)
+ _,err=a.db.Exec(ctx,`INSERT INTO messages(account_id,chat_id,telegram_message_id,sender_user_id,sender_name,direction,text,media_kind,media_file_id,media_file_name,media_mime_type,media_is_animated,media_bytes,media_captured_at,sent_at,edited_at,is_deleted) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $13::bytea IS NULL THEN NULL ELSE NOW() END,to_timestamp($14),$15,FALSE) ON CONFLICT(account_id,chat_id,telegram_message_id) DO UPDATE SET text=EXCLUDED.text,media_kind=EXCLUDED.media_kind,media_file_id=EXCLUDED.media_file_id,media_file_name=EXCLUDED.media_file_name,media_mime_type=EXCLUDED.media_mime_type,media_is_animated=EXCLUDED.media_is_animated,media_bytes=COALESCE(EXCLUDED.media_bytes,messages.media_bytes),media_captured_at=COALESCE(EXCLUDED.media_captured_at,messages.media_captured_at),edited_at=CASE WHEN $15::timestamptz IS NULL THEN messages.edited_at ELSE NOW() END,is_deleted=FALSE`,accountID,chatID,m.MessageID,senderID,sender,direction,body,kind,file,fileName,mimeType,animated,mediaBytes,m.Date,editedAt)
  return err
 }
 func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
@@ -194,9 +196,10 @@ func (a *App) media(w http.ResponseWriter,r *http.Request){
  if !a.authorize(w,r){return}
  if a.token==""{http.Error(w,"bot token missing",503);return}
  mid,err:=strconv.ParseInt(r.URL.Query().Get("message_id"),10,64);if err!=nil{http.Error(w,"invalid message_id",400);return}
- var fileID string
- err=a.db.QueryRow(r.Context(),`SELECT m.media_file_id FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND m.media_file_id<>''`,mid).Scan(&fileID)
+ var fileID,storedMIME string; var storedBytes []byte
+ err=a.db.QueryRow(r.Context(),`SELECT m.media_file_id,COALESCE(m.media_mime_type,''),m.media_bytes FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND m.media_file_id<>''`,mid).Scan(&fileID,&storedMIME,&storedBytes)
  if err!=nil{http.Error(w,"media not found",404);return}
+ if len(storedBytes)>0 {ct:=storedMIME;if ct==""{ct="application/octet-stream"};w.Header().Set("Content-Type",ct);w.Header().Set("Cache-Control","private, max-age=300");w.Header().Set("Content-Length",strconv.Itoa(len(storedBytes)));_,_=w.Write(storedBytes);return}
  client:=&http.Client{Timeout:20*time.Second}
  apiURL:="https://api.telegram.org/bot"+a.token+"/getFile?file_id="+url.QueryEscape(fileID)
  resp,err:=client.Get(apiURL);if err!=nil{http.Error(w,"telegram unavailable",502);return};defer resp.Body.Close()
@@ -209,4 +212,20 @@ func (a *App) media(w http.ResponseWriter,r *http.Request){
  if len(data)>20<<20 {http.Error(w,"media exceeds Telegram Bot API download limit",413);return}
  ct:=fr.Header.Get("Content-Type");if ct==""{ct="application/octet-stream"};w.Header().Set("Content-Type",ct);w.Header().Set("Cache-Control","private, max-age=300");w.Header().Set("Content-Length",strconv.Itoa(len(data)))
  _,_=w.Write(data)
+}
+
+func (a *App) downloadTelegramMedia(ctx context.Context,fileID string)([]byte,string,error){
+ if fileID=="" {return nil,"",nil}
+ client:=&http.Client{Timeout:25*time.Second}
+ req,err:=http.NewRequestWithContext(ctx,http.MethodGet,"https://api.telegram.org/bot"+a.token+"/getFile?file_id="+url.QueryEscape(fileID),nil);if err!=nil{return nil,"",err}
+ resp,err:=client.Do(req);if err!=nil{return nil,"",err};defer resp.Body.Close()
+ var payload struct{OK bool `json:"ok"`;Result struct{FilePath string `json:"file_path"`} `json:"result"`}
+ if resp.StatusCode!=http.StatusOK||json.NewDecoder(resp.Body).Decode(&payload)!=nil||!payload.OK||payload.Result.FilePath=="" {return nil,"",fmt.Errorf("Telegram getFile failed")}
+ fileURL:="https://api.telegram.org/file/bot"+a.token+"/"+payload.Result.FilePath
+ req,err=http.NewRequestWithContext(ctx,http.MethodGet,fileURL,nil);if err!=nil{return nil,"",err}
+ fr,err:=client.Do(req);if err!=nil{return nil,"",err};defer fr.Body.Close()
+ if fr.StatusCode!=http.StatusOK{return nil,"",fmt.Errorf("Telegram media download returned %d",fr.StatusCode)}
+ data,err:=io.ReadAll(io.LimitReader(fr.Body,(20<<20)+1));if err!=nil{return nil,"",err}
+ if len(data)>20<<20{return nil,"",fmt.Errorf("media exceeds 20 MiB Bot API download limit")}
+ return data,fr.Header.Get("Content-Type"),nil
 }
