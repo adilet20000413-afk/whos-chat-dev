@@ -8,3 +8,5 @@
 .messageText{white-space:pre-wrap;overflow-wrap:anywhere}
 
 .bubble.deleted{opacity:.78;border-style:dashed}.bubble.deleted .stamp{color:#b05b55}
+
+.revisionList{margin-top:8px;border-top:1px solid #dce5eb;padding-top:6px;font-size:12px}.revisionList summary{cursor:pointer;color:#567083}.revision{padding:8px 0;border-bottom:1px solid #e6ebf0}.revisionText{white-space:pre-wrap;overflow-wrap:anywhere}
