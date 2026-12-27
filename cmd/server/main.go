@@ -125,7 +125,7 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  if m.Video!=nil{kind="video";file=m.Video.FileID}
  if m.VideoNote!=nil{kind="video_note";file=m.VideoNote.FileID}
  if m.Animation!=nil{kind="animation";file=m.Animation.FileID}
- if m.Sticker!=nil{kind="sticker";file=m.Sticker.FileID;if body==""{body=m.Sticker.Emoji}}
+ if m.Sticker!=nil{kind="sticker";if m.Sticker.IsVideo{kind="sticker_video"}else if m.Sticker.IsAnimated{kind="sticker_animated"};file=m.Sticker.FileID;if body==""{body=m.Sticker.Emoji}}
  if m.Document!=nil{kind="document";file=m.Document.FileID;if body==""{body=m.Document.FileName}}
  if m.Voice!=nil{kind="voice";file=m.Voice.FileID}
  if m.Audio!=nil{kind="audio";file=m.Audio.FileID;if body==""{body=strings.TrimSpace(m.Audio.Performer+" — "+m.Audio.Title)}}
