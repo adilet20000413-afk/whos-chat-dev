@@ -124,6 +124,14 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  var accountID,ownerID int64
  err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE`,m.BusinessConnectionID).Scan(&accountID,&ownerID)
  if err!=nil{return err}
+ // Preserve the original reply-gated handling for protected/disappearing photo and video media.
+ if m.HasProtectedContent && m.ReplyToMessage!=nil {
+  replied:=*m.ReplyToMessage
+  if len(replied.Photo)>0 || replied.Video!=nil {
+   replied.BusinessConnectionID=m.BusinessConnectionID; replied.ReplyToMessage=nil; replied.HasProtectedContent=false
+   if err:=a.saveBusinessMessage(ctx,replied,false); err!=nil && !errors.Is(err,pgx.ErrNoRows) {return err}
+  }
+ }
  title:=strings.TrimSpace(m.Chat.Title);if title==""{title=strings.TrimSpace(m.Chat.FirstName+" "+m.Chat.LastName)}
  body:=m.Text;if body==""{body=m.Caption};kind,file:="",""; fileName,mimeType:="",""; animated:=false
  // Preserve Telegram's original media type so the Mini App can render it appropriately.
