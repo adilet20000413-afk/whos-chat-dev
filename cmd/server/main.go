@@ -129,3 +129,22 @@ func (a *App) accounts(w http.ResponseWriter,r *http.Request){if !a.authorize(w,
 func (a *App) chats(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};aid,err:=strconv.ParseInt(r.URL.Query().Get("account_id"),10,64);if err!=nil{http.Error(w,"invalid account_id",400);return};rows,err:=a.db.Query(r.Context(),`SELECT c.id,c.telegram_chat_id,c.chat_type,c.title,c.username,c.last_message_text,c.last_message_at FROM chats c JOIN business_accounts a ON a.id=c.account_id WHERE c.account_id=$1 AND a.sharing_enabled=TRUE ORDER BY c.last_message_at DESC NULLS LAST LIMIT 300`,aid);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,tid int64;var typ,title,user,last string;var at sql.NullTime;if rows.Scan(&id,&tid,&typ,&title,&user,&last,&at)==nil{var ts any;if at.Valid{ts=at.Time};out=append(out,map[string]any{"id":id,"telegram_chat_id":tid,"type":typ,"title":title,"username":user,"last_message_text":last,"last_at":ts})}};writeJSON(w,200,out)}
 func (a *App) messages(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64);if err!=nil{http.Error(w,"invalid chat_id",400);return};rows,err:=a.db.Query(r.Context(),`SELECT m.id,m.telegram_message_id,m.sender_name,m.direction,m.text,m.media_kind,m.sent_at FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE c.id=$1 AND a.sharing_enabled=TRUE ORDER BY m.sent_at ASC LIMIT 1000`,cid);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,mid int64;var sender,dir,body,media string;var at time.Time;if rows.Scan(&id,&mid,&sender,&dir,&body,&media,&at)==nil{out=append(out,map[string]any{"id":id,"telegram_message_id":mid,"sender":sender,"direction":dir,"text":body,"media_kind":media,"sent_at":at})}};writeJSON(w,200,out)}
 var _ = fmt.Sprintf
+
+func (a *App) media(w http.ResponseWriter,r *http.Request){
+ if !a.authorize(w,r){return}
+ if a.token==""{http.Error(w,"bot token missing",503);return}
+ mid,err:=strconv.ParseInt(r.URL.Query().Get("message_id"),10,64);if err!=nil{http.Error(w,"invalid message_id",400);return}
+ var fileID string
+ err=a.db.QueryRow(r.Context(),`SELECT m.media_file_id FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE m.id=$1 AND a.sharing_enabled=TRUE AND m.media_file_id<>''`,mid).Scan(&fileID)
+ if err!=nil{http.Error(w,"media not found",404);return}
+ client:=&http.Client{Timeout:20*time.Second}
+ apiURL:="https://api.telegram.org/bot"+a.token+"/getFile?file_id="+url.QueryEscape(fileID)
+ resp,err:=client.Get(apiURL);if err!=nil{http.Error(w,"telegram unavailable",502);return};defer resp.Body.Close()
+ var payload struct{OK bool `json:"ok"`;Result struct{FilePath string `json:"file_path"`} `json:"result"`}
+ if json.NewDecoder(resp.Body).Decode(&payload)!=nil||!payload.OK||payload.Result.FilePath==""{http.Error(w,"telegram file unavailable",502);return}
+ fileURL:="https://api.telegram.org/file/bot"+a.token+"/"+payload.Result.FilePath
+ fr,err:=client.Get(fileURL);if err!=nil{http.Error(w,"telegram download failed",502);return};defer fr.Body.Close()
+ if fr.StatusCode!=200{http.Error(w,"telegram download failed",502);return}
+ ct:=fr.Header.Get("Content-Type");if ct==""{ct="application/octet-stream"};w.Header().Set("Content-Type",ct);w.Header().Set("Cache-Control","private, max-age=300")
+ if _,err:=io.Copy(w,io.LimitReader(fr.Body,20<<20));err!=nil{log.Printf("media stream: %v",err)}
+}
