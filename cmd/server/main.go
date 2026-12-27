@@ -138,7 +138,7 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  if len(m.Photo)>0{kind="photo";file=m.Photo[len(m.Photo)-1].FileID}
  if m.Video!=nil{kind="video";file=m.Video.FileID}
  if m.VideoNote!=nil{kind="video_note";file=m.VideoNote.FileID}
- if m.Animation!=nil{kind="animation";file=m.Animation.FileID}
+ if m.Animation!=nil{kind="animation";file=m.Animation.FileID;animated=true;mimeType="video/mp4"}
  if m.Sticker!=nil{kind="sticker";if m.Sticker.IsVideo{kind="sticker_video"}else if m.Sticker.IsAnimated{kind="sticker_animated";animated=true};file=m.Sticker.FileID;if body==""{body=m.Sticker.Emoji}}
  if m.Document!=nil{kind="document";file=m.Document.FileID;fileName=m.Document.FileName;mimeType=m.Document.MimeType;if body==""{body=m.Document.FileName}}
  if m.Voice!=nil{kind="voice";file=m.Voice.FileID;mimeType="audio/ogg"}
@@ -167,7 +167,7 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
 }
 func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
  var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE`,d.BusinessConnectionID).Scan(&accountID);if err!=nil{return err}
- _,err=a.db.Exec(ctx,`UPDATE messages m SET is_deleted=TRUE,edited_at=NOW() FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);return err
+ _,err=a.db.Exec(ctx,`UPDATE messages m SET is_deleted=TRUE,deleted_at=COALESCE(m.deleted_at,NOW()) FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);return err
 }
 func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
  if a.adminID==""||a.adminID=="0"||a.token==""{http.Error(w,"admin authentication is not configured",503);return false}
