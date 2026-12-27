@@ -56,6 +56,7 @@ func main() {
  migration,err:=os.ReadFile(filepath.Join("migrations","001_init.sql")); if err!=nil { log.Fatalf("read migration: %v",err) }
  if _,err=db.Exec(ctx,string(migration)); err!=nil { log.Fatalf("apply migration: %v",err) }
  a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID}
+ if miniURL:=os.Getenv("MINI_APP_URL"); strings.HasPrefix(miniURL,"https://") { if err:=configureMiniAppMenu(token,miniURL); err!=nil {log.Printf("configure Mini App menu button: %v",err)} }
  mux:=http.NewServeMux()
  mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){writeJSON(w,200,map[string]any{"ok":true,"service":"whos-chat"})})
  mux.HandleFunc("/telegram/webhook",a.webhook)
@@ -250,4 +251,17 @@ func (a *App) revisionMedia(w http.ResponseWriter,r *http.Request){
  if len(data)==0 {data,detected,downloadErr:=a.downloadTelegramMedia(r.Context(),fileID);if downloadErr!=nil{http.Error(w,"archived revision media unavailable",502);return};if mime==""{mime=detected}}
  if mime==""{mime="application/octet-stream"}
  w.Header().Set("Content-Type",mime);w.Header().Set("Cache-Control","private, max-age=300");w.Header().Set("Content-Length",strconv.Itoa(len(data)));_,_=w.Write(data)
+}
+
+func configureMiniAppMenu(token,miniURL string)error{
+ payload:=map[string]any{"menu_button":map[string]any{"type":"web_app","text":"Архив","web_app":map[string]string{"url":miniURL}}}
+ body,err:=json.Marshal(payload);if err!=nil{return err}
+ client:=&http.Client{Timeout:8*time.Second}
+ req,err:=http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+token+"/setChatMenuButton",strings.NewReader(string(body)));if err!=nil{return err}
+ req.Header.Set("Content-Type","application/json")
+ resp,err:=client.Do(req);if err!=nil{return err};defer resp.Body.Close()
+ var result struct{OK bool `json:"ok"`;Description string `json:"description"`}
+ if err=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return err}
+ if !result.OK{return fmt.Errorf("Telegram setChatMenuButton: %s",result.Description)}
+ return nil
 }
