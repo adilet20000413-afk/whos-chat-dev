@@ -41,7 +41,6 @@ type TGMessage struct {
  Location *struct{Latitude float64 `json:"latitude"`; Longitude float64 `json:"longitude"`} `json:"location"`
  Venue *struct{Title string `json:"title"`; Address string `json:"address"`; Location struct{Latitude float64 `json:"latitude"`; Longitude float64 `json:"longitude"`} `json:"location"`} `json:"venue"`
  Contact *struct{PhoneNumber string `json:"phone_number"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"`} `json:"contact"`
-})
 }
 type BusinessConnection struct { ID string `json:"id"`; User TGUser `json:"user"`; IsEnabled bool `json:"is_enabled"`; Rights struct { CanReply bool `json:"can_reply"`; CanReadMessages bool `json:"can_read_messages"` } `json:"rights"` }
 type DeletedBusinessMessages struct { BusinessConnectionID string `json:"business_connection_id"`; Chat TGChat `json:"chat"`; MessageIDs []int64 `json:"message_ids"` }
