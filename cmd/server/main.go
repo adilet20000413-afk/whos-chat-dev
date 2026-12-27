@@ -248,7 +248,7 @@ func (a *App) revisionMedia(w http.ResponseWriter,r *http.Request){
  var fileID,mime string;var data []byte
  err=a.db.QueryRow(r.Context(),`SELECT v.media_file_id,COALESCE(v.media_mime_type,''),v.media_bytes FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE v.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND v.media_file_id<>''`,rid).Scan(&fileID,&mime,&data)
  if err!=nil{http.Error(w,"revision media not found",404);return}
- if len(data)==0 {data,detected,downloadErr:=a.downloadTelegramMedia(r.Context(),fileID);if downloadErr!=nil{http.Error(w,"archived revision media unavailable",502);return};if mime==""{mime=detected}}
+ if len(data)==0 {var detected string;var downloadErr error;data,detected,downloadErr=a.downloadTelegramMedia(r.Context(),fileID);if downloadErr!=nil{http.Error(w,"archived revision media unavailable",502);return};if mime==""{mime=detected}}
  if mime==""{mime="application/octet-stream"}
  w.Header().Set("Content-Type",mime);w.Header().Set("Cache-Control","private, max-age=300");w.Header().Set("Content-Length",strconv.Itoa(len(data)));_,_=w.Write(data)
 }
