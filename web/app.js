@@ -15,6 +15,8 @@ function renderMessageMedia(m,bubble){
   case "photo": el=node("img","media");el.alt="Фото";break;
   case "video": case "animation": el=node("video","media");el.controls=true;el.playsInline=true;break;
   case "video_note": el=node("video","media roundVideo");el.controls=true;el.playsInline=true;break;
+  case "sticker_video": el=node("video","media");el.controls=true;el.playsInline=true;break;
+  case "sticker_animated": el=node("a","mediaLink","Анимированный стикер (TGS) — открыть файл");el.target="_blank";el.rel="noopener";break;
   case "voice": case "audio": el=node("audio","media");el.controls=true;break;
   case "sticker": el=node("img","sticker");el.alt="Стикер";break;
   case "location": case "venue": case "contact": bubble.append(node("div","mediaInfo",m.text||"Вложение"));return;
