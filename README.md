@@ -9,7 +9,7 @@ WHO'S CHAT — Telegram Business аккаунт ээлеринин ачык ма
 - /stop_share бөлүшүүнү токтотот; Telegram Business уруксаты өчүрүлсө да жаңы сактоо токтойт.
 - Администратор аккаунттарды өз-өзүнчө тандап, уруксат берилген чаттарды, билдирүүлөрдү жана колдоого алынган медианы көрөт.
 - Ар бир билдирүү так өзүнүн business_connection_id аккаунтуна байланыштырылат.
-- NO ALIBI бул репозиторийге кошулган эмес жана өзгөртүлбөйт.
+- NO ALIBI өзүнчө кызмат катары бир эле Telegram токенин колдонот; Telegram жаңыртууларын WHO'S CHAT'тын жалгыз коомдук webhook'у ички коопсуз endpoint аркылуу өткөрөт.
 
 ## Коддо ишке ашырылган
 - Go HTTP сервери жана Telegram webhook.
@@ -22,7 +22,7 @@ WHO'S CHAT — Telegram Business аккаунт ээлеринин ачык ма
 - Архивделген медиа үчүн Telegram file_id жеткиликсиз болуп калса да иштей турган сервердик media proxy.
 - Өчүрүлгөн билдирүүнүн өзүнчө убакыт белгиси жана мурунку редакциялардын атомдук тарыхы.
 - Анимацияланган TGS стикерлерин Mini App ичинде Lottie аркылуу көрсөтүү.
-- Telegram менюсунда Mini App үчүн өзүнчө «Архив» кирүү баскычы; боттун reply-клавиатурасындагы эки баскыч өзгөрбөйт.
+- Telegram менюсунда Mini App үчүн өзүнчө «Архив» кирүү баскычы; NO ALIBI'дин төрт Telegram командасы сакталат.
 - Мурунку редакциялардагы тиркелген медиа да архив тарыхынан ачылат.
 - Аккаунттар боюнча бөлүнгөн чат жана билдирүү тизмеси.
 
@@ -32,11 +32,11 @@ Telegram Business Bot API Telegram өзү жөнөткөн уруксаттуу 
 ## Орнотуу (HTTPS/хостинг даяр болгондо)
 1. Доменге HTTPS орнотуңуз.
 2. .env.example файлын .env кылып көчүрүңүз.
-3. BOT_TOKEN, WEBHOOK_SECRET, сандык ADMIN_TELEGRAM_ID, DATABASE_URL жана POSTGRES_PASSWORD толтуруңуз. Сырсөздөрдү GitHub'га commit кылбаңыз.
-4. docker compose up --build -d иштетиңиз. Сервер migrations/001_init.sql миграциясын автоматтык аткарат.
+3. BOT_TOKEN, WEBHOOK_SECRET, NOALIBI_WEBHOOK_SECRET, ADMIN_TELEGRAM_ID, YOUR_USER_ID жана эки PostgreSQL сырсөзүн толтуруңуз. NOALIBI_WEBHOOK_SECRET эки кызматка бирдей берилет; аны WEBHOOK_SECRET'тен башкача тандаңыз. Сырсөздөрдү GitHub'га commit кылбаңыз.
+4. `docker compose up --build -d` иштетиңиз. WHO'S CHAT жана NO ALIBI өз-өзүнчө PostgreSQL кызматтарын/томдорун колдонот; эки базанын схемалары бири-бирине аралашпайт.
 5. BotFather'да Telegram Business режимин күйгүзүп, доменди каттаңыз. MINI_APP_URL HTTPS дареги коюлса, сервер Telegram менюсунда өзүнчө «Архив» Web App баскычын автоматтык орнотот; боттун эки негизги баскычы өзгөрбөйт.
-6. PUBLIC_WEBHOOK_URL=https://your-domain/telegram/webhook коюп, BOT_TOKEN жана WEBHOOK_SECRET менен sh scripts/set-webhook.sh иштетиңиз.
+6. PUBLIC_WEBHOOK_URL=https://your-domain/telegram/webhook коюңуз. Telegram webhook'ун WHO'S CHAT гана каттайт; NO ALIBI өзүнчө polling же webhook баштабайт.
 7. Mini App'ты Telegram ичинен администратор аккаунту менен ачыңыз.
 
 ## Азыркы даярдык абалы
-Код репозиторийге жазылды, бирок production-ready же 100% текшерилген деп азырынча айтууга болбойт. Бул чөйрөдө Go компиляциясы, PostgreSQL интеграциясы жана чыныгы Telegram Business туташуусу аткарыла элек. Хостинг/HTTPS'тен кийин CI жыйынтыгын, webhook'ту, уруксаттарды, үч аккаунт лимитин, чат бөлүнүшүн, медиа жүктөөнү жана /stop_share'ды чыныгы тест аккаунттарда текшерүү зарыл. Backup/retention саясаты өзүнчө бекитиле элек.
+Go CI жана PostgreSQL миграция текшерүүлөрү өттү. Бирдиктүү webhook, ички NO ALIBI receiver, эки өзүнчө PostgreSQL кызматы жана forwarding/auth тесттери кошулду. Чыныгы Telegram Business аккаунттары менен live текшерүү жана production deploy али аткарыла элек; PR бириктирилген жок. Хостинг/HTTPS даяр болгондо уруксаттарды, үч аккаунт лимитин, архив, edit/delete, disappearing media жана /stop_share жүрүмүн сынап чыгуу керек.
