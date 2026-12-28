@@ -13,20 +13,6 @@ services:
       timeout: 3s
       retries: 10
 
-  postgres-noalibi:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: spybot
-      POSTGRES_USER: spybot
-      POSTGRES_PASSWORD: ${NOALIBI_DB_PASSWORD:-change_me_noalibi}
-    volumes:
-      - noalibi_pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U spybot -d spybot"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
   app:
     build: .
     env_file: .env
@@ -37,7 +23,8 @@ services:
       ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:?Set ADMIN_TELEGRAM_ID}
       YOUR_USER_ID: ${YOUR_USER_ID:-${ADMIN_TELEGRAM_ID}}
       DATABASE_URL: postgres://whoschat:${POSTGRES_PASSWORD:-change_me_whoschat}@postgres:5432/whoschat?sslmode=disable
-      NOALIBI_DATABASE_URL: postgres://spybot:${NOALIBI_DB_PASSWORD:-change_me_noalibi}@postgres-noalibi:5432/spybot?sslmode=disable
+      NOALIBI_DB_SCHEMA: ${NOALIBI_DB_SCHEMA:-noalibi}
+      NOALIBI_DATABASE_URL: ${NOALIBI_DATABASE_URL:-postgres://whoschat:${POSTGRES_PASSWORD:-change_me_whoschat}@postgres:5432/whoschat?sslmode=disable}
       WEB_ADDR: :8090
       MEDIA_MAX_MB: ${MEDIA_MAX_MB:-50}
       MEDIA_BACKFILL_BATCH: ${MEDIA_BACKFILL_BATCH:-40}
@@ -53,9 +40,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      postgres-noalibi:
-        condition: service_healthy
 
 volumes:
   pgdata:
-  noalibi_pgdata:
