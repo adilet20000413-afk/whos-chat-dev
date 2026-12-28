@@ -1,50 +1,63 @@
-# NO ALIBI compatibility plan for WHO'S CHAT
+# Shared Telegram webhook: WHO'S CHAT + NO ALIBI
 
-## Non-negotiable source preservation
-- The supplied NO ALIBI project is treated as a read-only reference.
-- Do not edit, rename, reformat, or delete any original NO ALIBI source file.
-- Any compatibility code belongs in WHO'S CHAT only.
-- The public Telegram bot remains a single bot token and a single webhook receiver.
+## Runtime architecture
 
-## Product behavior
-WHO'S CHAT remains the Mini App for the administrator to inspect up to three voluntarily connected Telegram Business accounts. NO ALIBI-style archive behavior is added to the same bot backend.
+- One Telegram bot token is used by both products.
+- Telegram has exactly one public webhook: WHO'S CHAT `/telegram/webhook`.
+- WHO'S CHAT validates Telegram's secret-token header, processes its own Business-account archive events, then forwards the original update JSON to NO ALIBI over the private Docker network.
+- NO ALIBI exposes an authenticated internal receiver at `/internal/telegram/update`. It creates a bot API client for sending messages and notifications, but it does not call `setWebhook` and does not start long polling.
+- The shared secret header is `X-NO-ALIBI-Webhook-Secret`; it must match `NOALIBI_WEBHOOK_SECRET` in both services.
+- The public webhook subscribes to messages, callback queries, Business connections, new/edited Business messages, and deleted Business messages.
 
-Required archive events:
-- New Business messages and supported media snapshots.
-- Edited messages, preserving the prior text/caption/media metadata as a revision.
-- Deleted Business messages, marking the previously stored snapshot as deleted without erasing its content.
-- Stickers, including static, animated and video sticker metadata.
-- Photos, videos, video notes, animations/GIFs, voice, audio and documents.
-- Disappearing photo/video backup only under the original NO ALIBI reply-to-media condition and only when Telegram actually exposes the media to the bot.
+## Database isolation
 
-## Bot menu contract
-Keep the NO ALIBI main menu wording and two primary actions:
-1. Подключить — opens Telegram Business chat automation settings.
-2. Как работает бот — explains the archive workflow.
+- WHO'S CHAT uses `DATABASE_URL` and the `whoschat` PostgreSQL service/volume.
+- NO ALIBI uses `NOALIBI_DATABASE_URL` and the separate `spybot` PostgreSQL service/volume.
+- The NO ALIBI store's generic table names therefore cannot collide with WHO'S CHAT tables.
+- Do not point both services at the same database.
 
-The Mini App is a separate Web App surface launched from the bot's configured Telegram Mini App menu/button; it must not replace or rename the two existing primary NO ALIBI actions. Admin-only archive browsing remains inside WHO'S CHAT Mini App.
+## Protected NO ALIBI source
 
-## Single-token update routing
-Telegram updates must be received once by WHO'S CHAT's webhook. The webhook dispatcher then invokes:
-1. WHO'S CHAT account/chat archive processing.
-2. The WHO'S CHAT-side NO ALIBI compatibility processor.
+The following files remain protected and must not be edited as part of the integration:
+- `noalibi/NoAlibi-main/commands.go`
+- `noalibi/NoAlibi-main/handler.go`
+- `noalibi/NoAlibi-main/notify.go`
+- `noalibi/NoAlibi-main/telegram-files.go`
 
-Do not run a second getUpdates poller with the same bot token. Do not configure a second webhook for the same bot token.
+The original message edit/delete handlers, media archiving, and reply-gated protected/disappearing photo/video logic remain in place. Integration wiring is isolated in `main.go` and `internal_webhook.go`.
 
-## Data model requirements before enabling the compatibility processor
-The current WHO'S CHAT schema stores a single current message row. It must be extended with a revision/event table and deletion state so edits/deletions preserve the last known content. Each record must be scoped by business connection/account and Telegram chat/message IDs. Store media metadata and bytes (or a retrievable Telegram file reference with bounded backfill) without mixing the three account owners.
+## Update flow
 
-## Access and privacy
-- Only the configured administrator can open the Mini App.
-- A Business account owner must explicitly opt in to sharing.
-- /stop_share or a disabled Business connection stops future collection immediately.
-- Never attempt to restore messages or media Telegram did not deliver or that the bot did not previously save.
-- No archive contents are exposed to other connected account owners.
+1. Telegram sends an update once to WHO'S CHAT.
+2. WHO'S CHAT verifies the Telegram secret and applies its own event handling.
+3. WHO'S CHAT forwards the same raw JSON update to NO ALIBI with the private shared-secret header.
+4. NO ALIBI decodes the update using Telegram's official update model and invokes the existing `handleUpdate` function.
+5. If NO ALIBI is unavailable, WHO'S CHAT returns an error to Telegram so the update can be retried.
 
-## Verification gate
-Do not claim this integration is complete until:
-- Go build/tests pass in CI.
-- Database migration is tested against an existing database.
-- One webhook update is processed once by both WHO'S CHAT and the compatibility processor.
-- Edit/delete/reply-to-disappearing-media cases are verified using consented test accounts.
-- The existing two-action bot menu and Mini App launch are tested in Telegram.
+The forwarding receiver is private to the Compose network and also checks the shared secret. Do not publish port 8091 to the host or expose it publicly.
+
+## Setup
+
+1. Copy `.env.example` to `.env`.
+2. Set the same Telegram `BOT_TOKEN` for both services.
+3. Set a strong random `WEBHOOK_SECRET` for Telegram and a different strong random `NOALIBI_WEBHOOK_SECRET` for the private service-to-service request.
+4. Set `ADMIN_TELEGRAM_ID` and `YOUR_USER_ID` to the authorized numeric Telegram user ID.
+5. Set strong, distinct PostgreSQL passwords for `POSTGRES_PASSWORD` and `NOALIBI_DB_PASSWORD`.
+6. Set `PUBLIC_WEBHOOK_URL` to the public HTTPS URL ending in `/telegram/webhook`, and configure `MINI_APP_URL` / `WEB_PUBLIC_URL`.
+7. Start with `docker compose up --build -d`. Compose starts two isolated PostgreSQL services, NO ALIBI's internal receiver, and the public WHO'S CHAT service.
+8. Only WHO'S CHAT registers the Telegram webhook. NO ALIBI only sets the four existing bot commands and serves the internal receiver.
+
+## Verification status and limits
+
+CI checks cover both Go projects, PostgreSQL migration idempotency, and tests for the internal webhook authentication and update forwarding. A successful CI run does not replace a live Telegram test.
+
+Before production use, verify with consented test accounts:
+- one Business connection update reaches both databases;
+- a new message and supported media are archived by the respective services;
+- edited and deleted messages preserve the expected history;
+- protected/disappearing photo/video handling still follows the existing reply condition;
+- the NO ALIBI commands and menu work, including callback-query demo actions;
+- the WHO'S CHAT Mini App opens for the administrator;
+- stopping sharing prevents further WHO'S CHAT collection.
+
+Do not merge or deploy until these live checks are completed and explicitly approved.
