@@ -25,6 +25,10 @@ jobs:
       DATABASE_URL: postgres://whoschat:test_password@localhost:5432/whoschat?sslmode=disable
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Docker Compose integration topology
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
