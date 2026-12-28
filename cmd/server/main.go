@@ -58,6 +58,9 @@ func main() {
  if _,err=db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); err!=nil { log.Fatalf("apply migration: %v",err) }
  a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID}
  if miniURL:=os.Getenv("MINI_APP_URL"); strings.HasPrefix(miniURL,"https://") { if err:=configureMiniAppMenu(token,miniURL,adminID); err!=nil {log.Printf("configure Mini App menu button: %v",err)} }
+ if webhookURL:=strings.TrimSpace(os.Getenv("PUBLIC_WEBHOOK_URL")); webhookURL!="" {
+  if err:=registerTelegramWebhook(token,webhookURL,secret); err!=nil { log.Printf("register Telegram webhook failed: %v",err) } else { log.Printf("Telegram webhook registered: %s",webhookURL) }
+ } else { log.Printf("PUBLIC_WEBHOOK_URL is empty; Telegram /start updates will not reach this server until webhook is configured") }
  mux:=http.NewServeMux()
  mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){writeJSON(w,200,map[string]any{"ok":true,"service":"whos-chat"})})
  mux.HandleFunc("/telegram/webhook",a.webhook)
@@ -73,6 +76,31 @@ func main() {
  log.Printf("WHO'S CHAT listening on :%s",port); log.Fatal(srv.ListenAndServe())
 }
 func securityHeaders(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("X-Frame-Options","SAMEORIGIN");next.ServeHTTP(w,r)})}
+func registerTelegramWebhook(token, webhookURL, secret string) error {
+ parsed, err := url.Parse(webhookURL)
+ if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+  return fmt.Errorf("PUBLIC_WEBHOOK_URL must be a valid HTTPS URL")
+ }
+ payload, err := json.Marshal(map[string]any{
+  "url": webhookURL,
+  "secret_token": secret,
+  "allowed_updates": []string{"message","business_connection","business_message","edited_business_message","deleted_business_messages"},
+ })
+ if err != nil { return err }
+ req, err := http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+token+"/setWebhook",strings.NewReader(string(payload)))
+ if err != nil { return err }
+ req.Header.Set("Content-Type","application/json")
+ client := &http.Client{Timeout: 15*time.Second}
+ resp, err := client.Do(req)
+ if err != nil { return err }
+ defer resp.Body.Close()
+ var result struct { OK bool `json:"ok"`; Description string `json:"description"` }
+ if err := json.NewDecoder(resp.Body).Decode(&result); err != nil { return fmt.Errorf("Telegram setWebhook returned HTTP %d: %w",resp.StatusCode,err) }
+ if resp.StatusCode < 200 || resp.StatusCode >= 300 || !result.OK {
+  return fmt.Errorf("Telegram setWebhook rejected request (HTTP %d): %s",resp.StatusCode,result.Description)
+ }
+ return nil
+}
 func writeJSON(w http.ResponseWriter,status int,v any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(v)}
 func (a *App) webhook(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodPost {http.Error(w,"method not allowed",405);return}
@@ -120,7 +148,15 @@ func (a *App) handleOwnerCommand(ctx context.Context,m TGMessage){
   a.sendTelegram(m.Chat.ID,"WHO'S CHAT сохраняет только те сообщения и медиа, которые Telegram передаёт боту после подключения и после вашего согласия /share. Архив доступен только администратору Mini App. Команда /stop_share сразу прекращает дальнейшее сохранение.")
  }
 }
-func (a *App) sendTelegram(chatID int64,text string){keyboard:=map[string]any{"keyboard":[][]map[string]string{{{"text":"Подключить"}},{{"text":"Как работает бот"}}},"resize_keyboard":true,"is_persistent":true};b,_:=json.Marshal(map[string]any{"chat_id":chatID,"text":text,"reply_markup":keyboard});req,err:=http.NewRequest("POST","https://api.telegram.org/bot"+a.token+"/sendMessage",strings.NewReader(string(b)));if err!=nil{return};req.Header.Set("Content-Type","application/json");c:=&http.Client{Timeout:8*time.Second};resp,err:=c.Do(req);if err==nil{resp.Body.Close()}}
+func (a *App) sendTelegram(chatID int64,text string){
+ keyboard:=map[string]any{"keyboard":[][]map[string]string{{{"text":"Подключить"}},{{"text":"Как работает бот"}}},"resize_keyboard":true,"is_persistent":true}
+ b,err:=json.Marshal(map[string]any{"chat_id":chatID,"text":text,"reply_markup":keyboard});if err!=nil{log.Printf("encode Telegram reply: %v",err);return}
+ req,err:=http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+a.token+"/sendMessage",strings.NewReader(string(b)));if err!=nil{log.Printf("create Telegram sendMessage request: %v",err);return}
+ req.Header.Set("Content-Type","application/json");c:=&http.Client{Timeout:8*time.Second};resp,err:=c.Do(req);if err!=nil{log.Printf("Telegram sendMessage failed: %v",err);return};defer resp.Body.Close()
+ var result struct{OK bool `json:"ok"`;Description string `json:"description"`}
+ if err:=json.NewDecoder(resp.Body).Decode(&result);err!=nil{log.Printf("decode Telegram sendMessage response: %v",err);return}
+ if resp.StatusCode<200||resp.StatusCode>=300||!result.OK{log.Printf("Telegram sendMessage rejected (HTTP %d): %s",resp.StatusCode,result.Description)}
+}
 func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)error{
  var accountID,ownerID int64
  err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE`,m.BusinessConnectionID).Scan(&accountID,&ownerID)
