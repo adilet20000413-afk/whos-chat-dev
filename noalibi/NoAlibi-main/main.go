@@ -36,9 +36,9 @@ func main() {
 	}
 	accessControl := NewAccessControl(yourUserID, os.Getenv("ADMIN_USER_IDS"))
 
-	databaseURL := os.Getenv("DATABASE_URL")
+	databaseURL := os.Getenv("NOALIBI_DATABASE_URL")
 	if databaseURL == "" {
-		log.Fatal("DATABASE_URL is not set")
+		log.Fatal("NOALIBI_DATABASE_URL is not set")
 	}
 
 	mediaMaxMB := 50
@@ -85,6 +85,10 @@ func main() {
 	}
 	webToken := strings.TrimSpace(os.Getenv("WEB_UI_TOKEN"))
 	webPublicURL := strings.TrimSpace(os.Getenv("WEB_PUBLIC_URL"))
+	internalSecret := strings.TrimSpace(os.Getenv("NOALIBI_WEBHOOK_SECRET"))
+	if internalSecret == "" { log.Fatal("NOALIBI_WEBHOOK_SECRET is not set") }
+	internalAddr := strings.TrimSpace(os.Getenv("INTERNAL_WEBHOOK_ADDR"))
+	if internalAddr == "" { internalAddr = ":8091" }
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -118,12 +122,9 @@ func main() {
 			models.AllowedUpdateEditedBusinessMessage,
 			models.AllowedUpdateDeletedBusinessMessages,
 		}),
-		bot.WithDefaultHandler(func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			handleUpdate(ctx, b, update, store, accessControl, mediaMaxBytes, webPublicURL, webToken)
-		}),
 	}
 
-		b, err := bot.New(botToken, opts...)
+	b, err := bot.New(botToken, opts...)
 	if err != nil {
 		log.Fatalf("failed to init bot: %v", err)
 	}
@@ -162,11 +163,20 @@ func main() {
 		log.Printf("web ui: %s", webPublicURL)
 	}
 
-	b.Start(ctx)
+	internalServer := NewInternalWebhookServer(b, store, accessControl, mediaMaxBytes, webPublicURL, webToken, internalSecret, internalAddr)
+	go func() {
+		if err := internalServer.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("internal webhook server stopped: %v", err)
+			cancel()
+		}
+	}()
+	log.Printf("NO ALIBI internal webhook listening on %s; Telegram polling is disabled", internalAddr)
 
+	<-ctx.Done()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 	_ = webServer.Shutdown(shutdownCtx)
+	_ = internalServer.Shutdown(shutdownCtx)
 }
 
 func startPhotoRetentionWorker(
