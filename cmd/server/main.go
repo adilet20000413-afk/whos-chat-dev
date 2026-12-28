@@ -67,7 +67,7 @@ func main() {
   MediaBackfillBatch:envInt("MEDIA_BACKFILL_BATCH",40),
   MediaBackfillIntervalSec:envInt("MEDIA_BACKFILL_INTERVAL_SEC",30),
   MediaBackfillLookbackHours:envInt("MEDIA_BACKFILL_LOOKBACK_HOURS",24),
-  PhotoRetentionDays:envInt("PHOTO_RETENTION_DAYS",20),
+  PhotoRetentionDays:envInt("PHOTO_RETENTION_DAYS",30),
  })
  if err!=nil { log.Fatalf("initialize embedded NO ALIBI: %v",err) }
  defer func(){ shutdownCtx,cancel:=context.WithTimeout(context.Background(),10*time.Second); defer cancel(); if err:=noalibiEngine.Close(shutdownCtx); err!=nil {log.Printf("shutdown NO ALIBI: %v",err)} }()
