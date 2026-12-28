@@ -57,11 +57,14 @@ func main() {
  if token=="" || secret=="" || adminID=="" || adminID=="0" { log.Fatal("BOT_TOKEN, WEBHOOK_SECRET and ADMIN_TELEGRAM_ID are required") }
  migration,err:=os.ReadFile(filepath.Join("migrations","001_init.sql")); if err!=nil { log.Fatalf("read migration: %v",err) }
  if _,err=db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); err!=nil { log.Fatalf("apply migration: %v",err) }
+ // Both products share one PostgreSQL database by default. NO ALIBI tables
+ // are isolated in their own schema; an explicit URL override remains optional.
  noalibiDB:=strings.TrimSpace(os.Getenv("NOALIBI_DATABASE_URL"))
- if noalibiDB=="" { log.Fatal("NOALIBI_DATABASE_URL is required (keep the NO ALIBI database separate)") }
+ if noalibiDB=="" { noalibiDB=dsn }
+ noalibiSchema:=envOr("NOALIBI_DB_SCHEMA","noalibi")
  noalibiEngine,err:=noalibi.NewEngine(ctx,noalibi.Config{
   BotToken:token, AdminUserID:firstNonEmpty(os.Getenv("YOUR_USER_ID"),adminID),
-  AdminUserIDs:os.Getenv("ADMIN_USER_IDS"), DatabaseURL:noalibiDB,
+  AdminUserIDs:os.Getenv("ADMIN_USER_IDS"), DatabaseURL:noalibiDB, DatabaseSchema:noalibiSchema,
   WebAddr:envOr("WEB_ADDR",":8090"), WebPublicURL:os.Getenv("WEB_PUBLIC_URL"),
   WebToken:os.Getenv("WEB_UI_TOKEN"), MediaMaxMB:envInt("MEDIA_MAX_MB",50),
   MediaBackfillBatch:envInt("MEDIA_BACKFILL_BATCH",40),
