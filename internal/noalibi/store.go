@@ -95,9 +95,20 @@ type MessageStore struct {
 	db *pgxpool.Pool
 }
 
-func NewMessageStore(ctx context.Context, databaseURL string) (*MessageStore, error) {
+func NewMessageStore(ctx context.Context, databaseURL, schema string) (*MessageStore, error) {
 	if strings.TrimSpace(databaseURL) == "" {
 		return nil, errors.New("DATABASE_URL is not set")
+	}
+	schema = strings.TrimSpace(schema)
+	if schema == "" {
+		schema = "noalibi"
+	}
+	// Schema is interpolated only after strict identifier validation.
+	for i, r := range schema {
+		valid := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9')
+		if !valid || (i == 0 && r >= '0' && r <= '9') {
+			return nil, fmt.Errorf("invalid NO ALIBI database schema %q", schema)
+		}
 	}
 
 	cfg, err := pgxpool.ParseConfig(databaseURL)
@@ -105,9 +116,27 @@ func NewMessageStore(ctx context.Context, databaseURL string) (*MessageStore, er
 		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
 	}
 
+	// Create the isolated schema using the database owner's normal search path,
+	// then pin every NO ALIBI connection to that schema only. WHO'S CHAT keeps
+	// using PostgreSQL's default public schema.
+	bootstrapPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("connect postgres to create NO ALIBI schema: %w", err)
+	}
+	if _, err := bootstrapPool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+schema); err != nil {
+		bootstrapPool.Close()
+		return nil, fmt.Errorf("create NO ALIBI schema %q: %w", schema, err)
+	}
+	bootstrapPool.Close()
+
+	if cfg.ConnConfig.RuntimeParams == nil {
+		cfg.ConnConfig.RuntimeParams = make(map[string]string)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("connect postgres: %w", err)
+		return nil, fmt.Errorf("connect to NO ALIBI schema %q: %w", schema, err)
 	}
 
 	store := &MessageStore{db: pool}
