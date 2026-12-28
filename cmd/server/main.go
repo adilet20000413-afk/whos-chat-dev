@@ -154,15 +154,10 @@ func (a *App) handleOwnerCommand(ctx context.Context,m TGMessage){
  case "/stop_share":
   _,_ = a.db.Exec(ctx,`UPDATE business_accounts SET sharing_enabled=FALSE,updated_at=NOW() WHERE owner_user_id=$1`,m.From.ID)
   a.sendTelegram(m.Chat.ID,"Бөлүшүү токтотулду. Жаңы билдирүүлөр мындан ары сакталбайт.")
-  case "подключить":
-  a.sendTelegram(m.Chat.ID,"Чтобы подключить аккаунт:\n1. Откройте настройки Telegram Business.\n2. Перейдите в раздел «Чат-боты» и подключите @WhosChatBot.\n3. Разрешите доступ к сообщениям.\n4. Вернитесь сюда и отправьте /share для добровольного включения архива.")
- case "как работает бот":
-  a.sendTelegram(m.Chat.ID,"WHO'S CHAT сохраняет только те сообщения и медиа, которые Telegram передаёт боту после подключения и после вашего согласия /share. Архив доступен только администратору Mini App. Команда /stop_share сразу прекращает дальнейшее сохранение.")
- }
+  }
 }
 func (a *App) sendTelegram(chatID int64,text string){
- keyboard:=map[string]any{"keyboard":[][]map[string]string{{{"text":"Подключить"}},{{"text":"Как работает бот"}}},"resize_keyboard":true,"is_persistent":true}
- b,err:=json.Marshal(map[string]any{"chat_id":chatID,"text":text,"reply_markup":keyboard});if err!=nil{log.Printf("encode Telegram reply: %v",err);return}
+ b,err:=json.Marshal(map[string]any{"chat_id":chatID,"text":text});if err!=nil{log.Printf("encode Telegram reply: %v",err);return}
  req,err:=http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+a.token+"/sendMessage",strings.NewReader(string(b)));if err!=nil{log.Printf("create Telegram sendMessage request: %v",err);return}
  req.Header.Set("Content-Type","application/json");c:=&http.Client{Timeout:8*time.Second};resp,err:=c.Do(req);if err!=nil{log.Printf("Telegram sendMessage failed: %v",err);return};defer resp.Body.Close()
  var result struct{OK bool `json:"ok"`;Description string `json:"description"`}
