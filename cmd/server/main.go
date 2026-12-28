@@ -116,9 +116,24 @@ func (a *App) webhook(w http.ResponseWriter,r *http.Request){
  if u.BusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.BusinessMessage,false);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save business message: %v",err);http.Error(w,"database error",500);return}}
  if u.EditedBusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.EditedBusinessMessage,true);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save edited message: %v",err);http.Error(w,"database error",500);return}}
  if u.DeletedBusinessMessages!=nil {if err:=a.markDeleted(ctx,*u.DeletedBusinessMessages);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("mark deleted: %v",err);http.Error(w,"database error",500);return}}
- if err:=a.forwardToNoAlibi(ctx,raw);err!=nil{log.Printf("forward update to NO ALIBI: %v",err);http.Error(w,"NO ALIBI unavailable",502);return}
+ if shouldForwardToNoAlibi(u) {
+  if err:=a.forwardToNoAlibi(ctx,raw);err!=nil{log.Printf("forward update to NO ALIBI: %v",err);http.Error(w,"NO ALIBI unavailable",502);return}
+ }
  writeJSON(w,200,map[string]bool{"ok":true})
 }
+func shouldForwardToNoAlibi(u Update) bool {
+ if u.Message == nil || strings.TrimSpace(u.Message.Text) == "" {
+  return true
+ }
+ fields := strings.Fields(u.Message.Text)
+ if len(fields) == 0 {
+  return true
+ }
+ command := strings.ToLower(strings.Split(fields[0], "@")[0])
+ // These consent commands are owned exclusively by WHO'S CHAT.
+ return command != "/share" && command != "/stop_share"
+}
+
 func (a *App) forwardToNoAlibi(ctx context.Context, raw []byte) error {
  req,err:=http.NewRequestWithContext(ctx,http.MethodPost,a.noalibiURL,strings.NewReader(string(raw)))
  if err!=nil{return err}
