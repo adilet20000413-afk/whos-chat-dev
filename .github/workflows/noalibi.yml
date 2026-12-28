@@ -1,0 +1,33 @@
+name: NO ALIBI Go checks
+
+on:
+  push:
+    branches: ["feature/noalibi-miniapp-integration"]
+    paths:
+      - "noalibi/NoAlibi-main/**"
+      - ".github/workflows/noalibi.yml"
+  pull_request:
+    branches: ["main", "master"]
+    paths:
+      - "noalibi/NoAlibi-main/**"
+      - ".github/workflows/noalibi.yml"
+
+jobs:
+  noalibi:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: noalibi/NoAlibi-main
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+          cache-dependency-path: noalibi/NoAlibi-main/go.sum
+      - name: Resolve and verify module checksums
+        run: go mod tidy
+      - name: Test NO ALIBI
+        run: go test ./...
+      - name: Build NO ALIBI
+        run: go build ./...

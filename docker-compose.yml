@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: whoschat
       POSTGRES_USER: whoschat
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_whoschat}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -12,13 +12,65 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  postgres-noalibi:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: spybot
+      POSTGRES_USER: spybot
+      POSTGRES_PASSWORD: ${NOALIBI_DB_PASSWORD:-change_me_noalibi}
+    volumes:
+      - noalibi_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spybot -d spybot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  noalibi:
+    build: ./noalibi/NoAlibi-main
+    env_file: .env
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN}
+      YOUR_USER_ID: ${YOUR_USER_ID:?Set YOUR_USER_ID}
+      NOALIBI_DATABASE_URL: postgres://spybot:${NOALIBI_DB_PASSWORD:-change_me_noalibi}@postgres-noalibi:5432/spybot?sslmode=disable
+      NOALIBI_WEBHOOK_SECRET: ${NOALIBI_WEBHOOK_SECRET:?Set NOALIBI_WEBHOOK_SECRET}
+      INTERNAL_WEBHOOK_ADDR: :8091
+      WEB_ADDR: :8090
+      MEDIA_MAX_MB: ${MEDIA_MAX_MB:-50}
+      MEDIA_BACKFILL_BATCH: ${MEDIA_BACKFILL_BATCH:-40}
+      MEDIA_BACKFILL_INTERVAL_SEC: ${MEDIA_BACKFILL_INTERVAL_SEC:-30}
+      MEDIA_BACKFILL_LOOKBACK_HOURS: ${MEDIA_BACKFILL_LOOKBACK_HOURS:-24}
+      PHOTO_RETENTION_DAYS: ${PHOTO_RETENTION_DAYS:-20}
+      ADMIN_USER_IDS: ${ADMIN_USER_IDS:-}
+      WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-}
+      WEB_UI_TOKEN: ${WEB_UI_TOKEN:-}
+    ports:
+      - "8090:8090"
+    depends_on:
+      postgres-noalibi:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8091/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
   app:
     build: .
     env_file: .env
+    environment:
+      DATABASE_URL: postgres://whoschat:${POSTGRES_PASSWORD:-change_me_whoschat}@postgres:5432/whoschat?sslmode=disable
+      NOALIBI_INTERNAL_URL: http://noalibi:8091/internal/telegram/update
+      NOALIBI_WEBHOOK_SECRET: ${NOALIBI_WEBHOOK_SECRET:?Set NOALIBI_WEBHOOK_SECRET}
     ports:
       - "8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
+      noalibi:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  noalibi_pgdata:
