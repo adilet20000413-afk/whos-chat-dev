@@ -193,7 +193,6 @@ if update.CallbackQuery != nil {
 
 	if update.EditedBusinessMessage != nil {
 		edited := update.EditedBusinessMessage
-		chatTitle := getChatTitle(edited.Chat)
 		userName := getUserName(edited.From)
 		// Не отправляем уведомление, если сообщение изменил владелец аккаунта.
             if isBusinessOwnerUser(
