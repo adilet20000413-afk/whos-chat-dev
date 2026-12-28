@@ -27,15 +27,17 @@ services:
       timeout: 3s
       retries: 10
 
-  noalibi:
-    build: ./noalibi/NoAlibi-main
+  app:
+    build: .
     env_file: .env
     environment:
       BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN}
-      YOUR_USER_ID: ${YOUR_USER_ID:?Set YOUR_USER_ID}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET}
+      PUBLIC_WEBHOOK_URL: ${PUBLIC_WEBHOOK_URL:?Set PUBLIC_WEBHOOK_URL}
+      ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:?Set ADMIN_TELEGRAM_ID}
+      YOUR_USER_ID: ${YOUR_USER_ID:-${ADMIN_TELEGRAM_ID}}
+      DATABASE_URL: postgres://whoschat:${POSTGRES_PASSWORD:-change_me_whoschat}@postgres:5432/whoschat?sslmode=disable
       NOALIBI_DATABASE_URL: postgres://spybot:${NOALIBI_DB_PASSWORD:-change_me_noalibi}@postgres-noalibi:5432/spybot?sslmode=disable
-      NOALIBI_WEBHOOK_SECRET: ${NOALIBI_WEBHOOK_SECRET:?Set NOALIBI_WEBHOOK_SECRET}
-      INTERNAL_WEBHOOK_ADDR: :8091
       WEB_ADDR: :8090
       MEDIA_MAX_MB: ${MEDIA_MAX_MB:-50}
       MEDIA_BACKFILL_BATCH: ${MEDIA_BACKFILL_BATCH:-40}
@@ -46,29 +48,12 @@ services:
       WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-}
       WEB_UI_TOKEN: ${WEB_UI_TOKEN:-}
     ports:
-      - "8090:8090"
-    depends_on:
-      postgres-noalibi:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8091/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-
-  app:
-    build: .
-    env_file: .env
-    environment:
-      DATABASE_URL: postgres://whoschat:${POSTGRES_PASSWORD:-change_me_whoschat}@postgres:5432/whoschat?sslmode=disable
-      NOALIBI_INTERNAL_URL: http://noalibi:8091/internal/telegram/update
-      NOALIBI_WEBHOOK_SECRET: ${NOALIBI_WEBHOOK_SECRET:?Set NOALIBI_WEBHOOK_SECRET}
-    ports:
       - "8080:8080"
+      - "8090:8090"
     depends_on:
       postgres:
         condition: service_healthy
-      noalibi:
+      postgres-noalibi:
         condition: service_healthy
 
 volumes:
