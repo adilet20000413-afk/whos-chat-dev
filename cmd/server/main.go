@@ -26,6 +26,7 @@ import (
 )
 
 type App struct { db *pgxpool.Pool; token, webhookSecret, adminID string }
+var ErrBusinessAccountLimit = errors.New("WHO'S CHAT supports at most three enabled Business accounts")
 type TGUser struct { ID int64 `json:"id"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
 type TGChat struct { ID int64 `json:"id"`; Type string `json:"type"`; Title string `json:"title"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
 type TGMessage struct {
@@ -79,7 +80,7 @@ func (a *App) webhook(w http.ResponseWriter,r *http.Request){
  r.Body=http.MaxBytesReader(w,r.Body,2<<20); defer r.Body.Close(); raw,err:=io.ReadAll(r.Body);if err!=nil{http.Error(w,"invalid body",400);return}
  var u Update;if json.Unmarshal(raw,&u)!=nil{http.Error(w,"invalid json",400);return}
  ctx:=r.Context()
- if u.BusinessConnection!=nil {if err:=a.saveConnection(ctx,*u.BusinessConnection);err!=nil{log.Printf("save connection: %v",err);http.Error(w,"database error",500);return}}
+ if u.BusinessConnection!=nil {if err:=a.saveConnection(ctx,*u.BusinessConnection);err!=nil{if errors.Is(err,ErrBusinessAccountLimit){a.sendTelegram(u.BusinessConnection.User.ID,"Достигнут лимит: одновременно можно подключить не более трёх Business-аккаунтов. Отключите один из текущих аккаунтов и повторите подключение.");writeJSON(w,200,map[string]bool{"ok":true});return};log.Printf("save connection: %v",err);http.Error(w,"database error",500);return}}
  if u.Message!=nil {a.handleOwnerCommand(ctx,*u.Message)}
  if u.BusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.BusinessMessage,false);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save business message: %v",err);http.Error(w,"database error",500);return}}
  if u.EditedBusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.EditedBusinessMessage,true);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save edited message: %v",err);http.Error(w,"database error",500);return}}
@@ -93,7 +94,7 @@ func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
  if c.IsEnabled {
   var count int
   if err=tx.QueryRow(ctx,`SELECT COUNT(*) FROM business_accounts WHERE is_enabled=TRUE AND connection_id<>$1`,c.ID).Scan(&count); err!=nil{return err}
-  if count>=3 { return errors.New("WHO'S CHAT supports at most three enabled Business accounts") }
+  if count>=3 { return ErrBusinessAccountLimit }
  }
  _,err=tx.Exec(ctx,`INSERT INTO business_accounts(connection_id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,can_reply,sharing_enabled)
  VALUES($1,$2,$3,$4,$5,$6,$7,FALSE)
