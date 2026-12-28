@@ -20,6 +20,7 @@ type Config struct {
 	AdminUserID string
 	AdminUserIDs string
 	DatabaseURL string
+	DatabaseSchema string
 	WebAddr string
 	WebPublicURL string
 	WebToken string
@@ -58,7 +59,7 @@ func NewEngine(parent context.Context, cfg Config) (*Engine, error) {
 	if strings.TrimSpace(cfg.WebAddr) == "" { cfg.WebAddr = ":8090" }
 
 	InitBotStyleFromEnv()
-	store, err := NewMessageStore(parent, cfg.DatabaseURL)
+	store, err := NewMessageStore(parent, cfg.DatabaseURL, cfg.DatabaseSchema)
 	if err != nil { return nil, fmt.Errorf("initialize NO ALIBI database: %w", err) }
 	b, err := bot.New(cfg.BotToken, bot.WithHTTPClient(60*time.Second, &http.Client{Timeout: 75*time.Second}))
 	if err != nil { store.Close(); return nil, fmt.Errorf("initialize shared Telegram bot client: %w", err) }
