@@ -25,7 +25,7 @@ import (
  "github.com/jackc/pgx/v5/pgxpool"
 )
 
-type App struct { db *pgxpool.Pool; token, webhookSecret, adminID string }
+type App struct { db *pgxpool.Pool; token, webhookSecret, adminID, noalibiURL, noalibiSecret string }
 var ErrBusinessAccountLimit = errors.New("WHO'S CHAT supports at most three enabled Business accounts")
 type TGUser struct { ID int64 `json:"id"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
 type TGChat struct { ID int64 `json:"id"`; Type string `json:"type"`; Title string `json:"title"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
@@ -56,7 +56,10 @@ func main() {
  if token=="" || secret=="" || adminID=="" || adminID=="0" { log.Fatal("BOT_TOKEN, WEBHOOK_SECRET and ADMIN_TELEGRAM_ID are required") }
  migration,err:=os.ReadFile(filepath.Join("migrations","001_init.sql")); if err!=nil { log.Fatalf("read migration: %v",err) }
  if _,err=db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); err!=nil { log.Fatalf("apply migration: %v",err) }
- a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID}
+ noalibiURL:=strings.TrimSpace(os.Getenv("NOALIBI_INTERNAL_URL"))
+ noalibiSecret:=strings.TrimSpace(os.Getenv("NOALIBI_WEBHOOK_SECRET"))
+ if noalibiURL=="" || noalibiSecret=="" { log.Fatal("NOALIBI_INTERNAL_URL and NOALIBI_WEBHOOK_SECRET are required for shared webhook integration") }
+ a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID,noalibiURL:noalibiURL,noalibiSecret:noalibiSecret}
  if miniURL:=os.Getenv("MINI_APP_URL"); strings.HasPrefix(miniURL,"https://") { if err:=configureMiniAppMenu(token,miniURL,adminID); err!=nil {log.Printf("configure Mini App menu button: %v",err)} }
  if webhookURL:=strings.TrimSpace(os.Getenv("PUBLIC_WEBHOOK_URL")); webhookURL!="" {
   if err:=registerTelegramWebhook(token,webhookURL,secret); err!=nil { log.Printf("register Telegram webhook failed: %v",err) } else { log.Printf("Telegram webhook registered: %s",webhookURL) }
@@ -84,7 +87,7 @@ func registerTelegramWebhook(token, webhookURL, secret string) error {
  payload, err := json.Marshal(map[string]any{
   "url": webhookURL,
   "secret_token": secret,
-  "allowed_updates": []string{"message","business_connection","business_message","edited_business_message","deleted_business_messages"},
+  "allowed_updates": []string{"message","callback_query","business_connection","business_message","edited_business_message","deleted_business_messages"},
  })
  if err != nil { return err }
  req, err := http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+token+"/setWebhook",strings.NewReader(string(payload)))
@@ -108,12 +111,23 @@ func (a *App) webhook(w http.ResponseWriter,r *http.Request){
  r.Body=http.MaxBytesReader(w,r.Body,2<<20); defer r.Body.Close(); raw,err:=io.ReadAll(r.Body);if err!=nil{http.Error(w,"invalid body",400);return}
  var u Update;if json.Unmarshal(raw,&u)!=nil{http.Error(w,"invalid json",400);return}
  ctx:=r.Context()
- if u.BusinessConnection!=nil {if err:=a.saveConnection(ctx,*u.BusinessConnection);err!=nil{if errors.Is(err,ErrBusinessAccountLimit){a.sendTelegram(u.BusinessConnection.User.ID,"Достигнут лимит: одновременно можно подключить не более трёх Business-аккаунтов. Отключите один из текущих аккаунтов и повторите подключение.");writeJSON(w,200,map[string]bool{"ok":true});return};log.Printf("save connection: %v",err);http.Error(w,"database error",500);return}}
+ if u.BusinessConnection!=nil {if err:=a.saveConnection(ctx,*u.BusinessConnection);err!=nil{if errors.Is(err,ErrBusinessAccountLimit){a.sendTelegram(u.BusinessConnection.User.ID,"Достигнут лимит: одновременно можно подключить не более трёх Business-аккаунтов. Отключите один из текущих аккаунтов и повторите подключение.");if err:=a.forwardToNoAlibi(ctx,raw);err!=nil{log.Printf("forward update to NO ALIBI: %v",err);http.Error(w,"NO ALIBI unavailable",502);return};writeJSON(w,200,map[string]bool{"ok":true});return};log.Printf("save connection: %v",err);http.Error(w,"database error",500);return}}
  if u.Message!=nil {a.handleOwnerCommand(ctx,*u.Message)}
  if u.BusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.BusinessMessage,false);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save business message: %v",err);http.Error(w,"database error",500);return}}
  if u.EditedBusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.EditedBusinessMessage,true);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save edited message: %v",err);http.Error(w,"database error",500);return}}
  if u.DeletedBusinessMessages!=nil {if err:=a.markDeleted(ctx,*u.DeletedBusinessMessages);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("mark deleted: %v",err);http.Error(w,"database error",500);return}}
+ if err:=a.forwardToNoAlibi(ctx,raw);err!=nil{log.Printf("forward update to NO ALIBI: %v",err);http.Error(w,"NO ALIBI unavailable",502);return}
  writeJSON(w,200,map[string]bool{"ok":true})
+}
+func (a *App) forwardToNoAlibi(ctx context.Context, raw []byte) error {
+ req,err:=http.NewRequestWithContext(ctx,http.MethodPost,a.noalibiURL,strings.NewReader(string(raw)))
+ if err!=nil{return err}
+ req.Header.Set("Content-Type","application/json")
+ req.Header.Set("X-NO-ALIBI-Webhook-Secret",a.noalibiSecret)
+ client:=&http.Client{Timeout:85*time.Second}
+ resp,err:=client.Do(req);if err!=nil{return err};defer resp.Body.Close()
+ if resp.StatusCode<200||resp.StatusCode>=300{return fmt.Errorf("internal NO ALIBI endpoint returned HTTP %d",resp.StatusCode)}
+ return nil
 }
 func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
  tx,err:=a.db.Begin(ctx); if err!=nil{return err}; defer tx.Rollback(ctx)
@@ -140,9 +154,7 @@ func (a *App) handleOwnerCommand(ctx context.Context,m TGMessage){
  case "/stop_share":
   _,_ = a.db.Exec(ctx,`UPDATE business_accounts SET sharing_enabled=FALSE,updated_at=NOW() WHERE owner_user_id=$1`,m.From.ID)
   a.sendTelegram(m.Chat.ID,"Бөлүшүү токтотулду. Жаңы билдирүүлөр мындан ары сакталбайт.")
- case "/start":
-  a.sendTelegram(m.Chat.ID,"WHO'S CHAT\nЛичный архив сообщений Telegram Business. Подключите аккаунт и отдельно подтвердите согласие командой /share.")
- case "подключить":
+  case "подключить":
   a.sendTelegram(m.Chat.ID,"Чтобы подключить аккаунт:\n1. Откройте настройки Telegram Business.\n2. Перейдите в раздел «Чат-боты» и подключите @WhosChatBot.\n3. Разрешите доступ к сообщениям.\n4. Вернитесь сюда и отправьте /share для добровольного включения архива.")
  case "как работает бот":
   a.sendTelegram(m.Chat.ID,"WHO'S CHAT сохраняет только те сообщения и медиа, которые Telegram передаёт боту после подключения и после вашего согласия /share. Архив доступен только администратору Mini App. Команда /stop_share сразу прекращает дальнейшее сохранение.")
