@@ -54,7 +54,7 @@ func NewEngine(parent context.Context, cfg Config) (*Engine, error) {
 	if cfg.MediaBackfillBatch <= 0 { cfg.MediaBackfillBatch = 40 }
 	if cfg.MediaBackfillIntervalSec <= 0 { cfg.MediaBackfillIntervalSec = 30 }
 	if cfg.MediaBackfillLookbackHours <= 0 { cfg.MediaBackfillLookbackHours = 24 }
-	if cfg.PhotoRetentionDays <= 0 { cfg.PhotoRetentionDays = 20 }
+	if cfg.PhotoRetentionDays <= 0 { cfg.PhotoRetentionDays = 30 }
 	if strings.TrimSpace(cfg.WebAddr) == "" { cfg.WebAddr = ":8090" }
 
 	InitBotStyleFromEnv()
