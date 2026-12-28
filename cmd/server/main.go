@@ -56,7 +56,7 @@ func main() {
  migration,err:=os.ReadFile(filepath.Join("migrations","001_init.sql")); if err!=nil { log.Fatalf("read migration: %v",err) }
  if _,err=db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); err!=nil { log.Fatalf("apply migration: %v",err) }
  a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID}
- if miniURL:=os.Getenv("MINI_APP_URL"); strings.HasPrefix(miniURL,"https://") { if err:=configureMiniAppMenu(token,miniURL); err!=nil {log.Printf("configure Mini App menu button: %v",err)} }
+ if miniURL:=os.Getenv("MINI_APP_URL"); strings.HasPrefix(miniURL,"https://") { if err:=configureMiniAppMenu(token,miniURL,adminID); err!=nil {log.Printf("configure Mini App menu button: %v",err)} }
  mux:=http.NewServeMux()
  mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){writeJSON(w,200,map[string]any{"ok":true,"service":"whos-chat"})})
  mux.HandleFunc("/telegram/webhook",a.webhook)
@@ -88,14 +88,12 @@ func (a *App) webhook(w http.ResponseWriter,r *http.Request){
 }
 func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
  tx,err:=a.db.Begin(ctx); if err!=nil{return err}; defer tx.Rollback(ctx)
- // Serialize connection creation so simultaneous updates cannot exceed the three-account cap.
+ // Serialize connection updates and enforce the cap for both new and re-enabled accounts.
  if _,err=tx.Exec(ctx,`SELECT pg_advisory_xact_lock(731904221)`); err!=nil{return err}
- var exists bool
- if err=tx.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM business_accounts WHERE connection_id=$1)`,c.ID).Scan(&exists); err!=nil{return err}
- if !exists {
+ if c.IsEnabled {
   var count int
-  if err=tx.QueryRow(ctx,`SELECT COUNT(*) FROM business_accounts WHERE is_enabled=TRUE`).Scan(&count); err!=nil{return err}
-  if count>=3 { return errors.New("WHO'S CHAT supports at most three linked Business accounts") }
+  if err=tx.QueryRow(ctx,`SELECT COUNT(*) FROM business_accounts WHERE is_enabled=TRUE AND connection_id<>$1`,c.ID).Scan(&count); err!=nil{return err}
+  if count>=3 { return errors.New("WHO'S CHAT supports at most three enabled Business accounts") }
  }
  _,err=tx.Exec(ctx,`INSERT INTO business_accounts(connection_id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,can_reply,sharing_enabled)
  VALUES($1,$2,$3,$4,$5,$6,$7,FALSE)
@@ -253,15 +251,20 @@ func (a *App) revisionMedia(w http.ResponseWriter,r *http.Request){
  w.Header().Set("Content-Type",mime);w.Header().Set("Cache-Control","private, max-age=300");w.Header().Set("Content-Length",strconv.Itoa(len(data)));_,_=w.Write(data)
 }
 
-func configureMiniAppMenu(token,miniURL string)error{
- payload:=map[string]any{"menu_button":map[string]any{"type":"web_app","text":"Архив","web_app":map[string]string{"url":miniURL}}}
- body,err:=json.Marshal(payload);if err!=nil{return err}
+func configureMiniAppMenu(token,miniURL,adminID string)error{
+ adminChatID,err:=strconv.ParseInt(adminID,10,64);if err!=nil||adminChatID<=0{return fmt.Errorf("ADMIN_TELEGRAM_ID must be a positive numeric Telegram ID")}
  client:=&http.Client{Timeout:8*time.Second}
- req,err:=http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+token+"/setChatMenuButton",strings.NewReader(string(body)));if err!=nil{return err}
- req.Header.Set("Content-Type","application/json")
- resp,err:=client.Do(req);if err!=nil{return err};defer resp.Body.Close()
- var result struct{OK bool `json:"ok"`;Description string `json:"description"`}
- if err=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return err}
- if !result.OK{return fmt.Errorf("Telegram setChatMenuButton: %s",result.Description)}
- return nil
+ setButton:=func(payload map[string]any)error{
+  body,marshalErr:=json.Marshal(payload);if marshalErr!=nil{return marshalErr}
+  req,reqErr:=http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+token+"/setChatMenuButton",strings.NewReader(string(body)));if reqErr!=nil{return reqErr}
+  req.Header.Set("Content-Type","application/json")
+  resp,requestErr:=client.Do(req);if requestErr!=nil{return requestErr};defer resp.Body.Close()
+  var result struct{OK bool `json:"ok"`;Description string `json:"description"`}
+  if decodeErr:=json.NewDecoder(resp.Body).Decode(&result);decodeErr!=nil{return decodeErr}
+  if !result.OK{return fmt.Errorf("Telegram setChatMenuButton: %s",result.Description)}
+  return nil
+ }
+ // Remove any previously configured global button; expose the archive only to the administrator.
+ if err=setButton(map[string]any{"menu_button":map[string]any{"type":"default"}});err!=nil{return err}
+ return setButton(map[string]any{"chat_id":adminChatID,"menu_button":map[string]any{"type":"web_app","text":"Архив","web_app":map[string]string{"url":miniURL}}})
 }
