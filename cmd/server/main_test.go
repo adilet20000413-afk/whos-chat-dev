@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -32,7 +33,7 @@ func TestForwardToNoAlibi(t *testing.T) {
 	defer server.Close()
 
 	app := &App{noalibiURL: server.URL, noalibiSecret: secret}
-	if err := app.forwardToNoAlibi(t.Context(), []byte(payload)); err != nil {
+	if err := app.forwardToNoAlibi(context.Background(), []byte(payload)); err != nil {
 		t.Fatalf("forwardToNoAlibi returned error: %v", err)
 	}
 	if !received {
