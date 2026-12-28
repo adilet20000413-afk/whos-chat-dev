@@ -23,9 +23,10 @@ import (
 
  "github.com/jackc/pgx/v5"
  "github.com/jackc/pgx/v5/pgxpool"
+	"whos-chat/internal/noalibi"
 )
 
-type App struct { db *pgxpool.Pool; token, webhookSecret, adminID, noalibiURL, noalibiSecret string }
+type App struct { db *pgxpool.Pool; token, webhookSecret, adminID string; noalibi *noalibi.Engine }
 var ErrBusinessAccountLimit = errors.New("WHO'S CHAT supports at most three enabled Business accounts")
 type TGUser struct { ID int64 `json:"id"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
 type TGChat struct { ID int64 `json:"id"`; Type string `json:"type"`; Title string `json:"title"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
@@ -56,14 +57,26 @@ func main() {
  if token=="" || secret=="" || adminID=="" || adminID=="0" { log.Fatal("BOT_TOKEN, WEBHOOK_SECRET and ADMIN_TELEGRAM_ID are required") }
  migration,err:=os.ReadFile(filepath.Join("migrations","001_init.sql")); if err!=nil { log.Fatalf("read migration: %v",err) }
  if _,err=db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); err!=nil { log.Fatalf("apply migration: %v",err) }
- noalibiURL:=strings.TrimSpace(os.Getenv("NOALIBI_INTERNAL_URL"))
- noalibiSecret:=strings.TrimSpace(os.Getenv("NOALIBI_WEBHOOK_SECRET"))
- if noalibiURL=="" || noalibiSecret=="" { log.Fatal("NOALIBI_INTERNAL_URL and NOALIBI_WEBHOOK_SECRET are required for shared webhook integration") }
- a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID,noalibiURL:noalibiURL,noalibiSecret:noalibiSecret}
+ noalibiDB:=strings.TrimSpace(os.Getenv("NOALIBI_DATABASE_URL"))
+ if noalibiDB=="" { log.Fatal("NOALIBI_DATABASE_URL is required (keep the NO ALIBI database separate)") }
+ noalibiEngine,err:=noalibi.NewEngine(ctx,noalibi.Config{
+  BotToken:token, AdminUserID:firstNonEmpty(os.Getenv("YOUR_USER_ID"),adminID),
+  AdminUserIDs:os.Getenv("ADMIN_USER_IDS"), DatabaseURL:noalibiDB,
+  WebAddr:envOr("WEB_ADDR",":8090"), WebPublicURL:os.Getenv("WEB_PUBLIC_URL"),
+  WebToken:os.Getenv("WEB_UI_TOKEN"), MediaMaxMB:envInt("MEDIA_MAX_MB",50),
+  MediaBackfillBatch:envInt("MEDIA_BACKFILL_BATCH",40),
+  MediaBackfillIntervalSec:envInt("MEDIA_BACKFILL_INTERVAL_SEC",30),
+  MediaBackfillLookbackHours:envInt("MEDIA_BACKFILL_LOOKBACK_HOURS",24),
+  PhotoRetentionDays:envInt("PHOTO_RETENTION_DAYS",20),
+ })
+ if err!=nil { log.Fatalf("initialize embedded NO ALIBI: %v",err) }
+ defer func(){ shutdownCtx,cancel:=context.WithTimeout(context.Background(),10*time.Second); defer cancel(); if err:=noalibiEngine.Close(shutdownCtx); err!=nil {log.Printf("shutdown NO ALIBI: %v",err)} }()
+ a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID,noalibi:noalibiEngine}
  if miniURL:=os.Getenv("MINI_APP_URL"); strings.HasPrefix(miniURL,"https://") { if err:=configureMiniAppMenu(token,miniURL,adminID); err!=nil {log.Printf("configure Mini App menu button: %v",err)} }
- if webhookURL:=strings.TrimSpace(os.Getenv("PUBLIC_WEBHOOK_URL")); webhookURL!="" {
-  if err:=registerTelegramWebhook(token,webhookURL,secret); err!=nil { log.Printf("register Telegram webhook failed: %v",err) } else { log.Printf("Telegram webhook registered: %s",webhookURL) }
- } else { log.Printf("PUBLIC_WEBHOOK_URL is empty; Telegram /start updates will not reach this server until webhook is configured") }
+ webhookURL:=strings.TrimSpace(os.Getenv("PUBLIC_WEBHOOK_URL"))
+ if webhookURL=="" { log.Fatal("PUBLIC_WEBHOOK_URL is required; configure the public HTTPS /telegram/webhook URL") }
+ if err:=registerTelegramWebhook(token,webhookURL,secret); err!=nil { log.Fatalf("register Telegram webhook: %v",err) }
+ log.Printf("Telegram webhook registered: %s",webhookURL)
  mux:=http.NewServeMux()
  mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){writeJSON(w,200,map[string]any{"ok":true,"service":"whos-chat"})})
  mux.HandleFunc("/telegram/webhook",a.webhook)
@@ -111,38 +124,39 @@ func (a *App) webhook(w http.ResponseWriter,r *http.Request){
  r.Body=http.MaxBytesReader(w,r.Body,2<<20); defer r.Body.Close(); raw,err:=io.ReadAll(r.Body);if err!=nil{http.Error(w,"invalid body",400);return}
  var u Update;if json.Unmarshal(raw,&u)!=nil{http.Error(w,"invalid json",400);return}
  ctx:=r.Context()
- if u.BusinessConnection!=nil {if err:=a.saveConnection(ctx,*u.BusinessConnection);err!=nil{if errors.Is(err,ErrBusinessAccountLimit){a.sendTelegram(u.BusinessConnection.User.ID,"Достигнут лимит: одновременно можно подключить не более трёх Business-аккаунтов. Отключите один из текущих аккаунтов и повторите подключение.");if err:=a.forwardToNoAlibi(ctx,raw);err!=nil{log.Printf("forward update to NO ALIBI: %v",err);http.Error(w,"NO ALIBI unavailable",502);return};writeJSON(w,200,map[string]bool{"ok":true});return};log.Printf("save connection: %v",err);http.Error(w,"database error",500);return}}
+ if u.BusinessConnection!=nil {if err:=a.saveConnection(ctx,*u.BusinessConnection);err!=nil{if errors.Is(err,ErrBusinessAccountLimit){a.sendTelegram(u.BusinessConnection.User.ID,"Достигнут лимит: одновременно можно подключить не более трёх Business-аккаунтов. Отключите один из текущих аккаунтов и повторите подключение.");if err:=a.dispatchToNoAlibi(ctx,raw,u);err!=nil{log.Printf("dispatch update to NO ALIBI: %v",err);http.Error(w,"NO ALIBI unavailable",502);return};writeJSON(w,200,map[string]bool{"ok":true});return};log.Printf("save connection: %v",err);http.Error(w,"database error",500);return}}
  if u.Message!=nil {a.handleOwnerCommand(ctx,*u.Message)}
  if u.BusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.BusinessMessage,false);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save business message: %v",err);http.Error(w,"database error",500);return}}
  if u.EditedBusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.EditedBusinessMessage,true);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save edited message: %v",err);http.Error(w,"database error",500);return}}
  if u.DeletedBusinessMessages!=nil {if err:=a.markDeleted(ctx,*u.DeletedBusinessMessages);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("mark deleted: %v",err);http.Error(w,"database error",500);return}}
- if shouldForwardToNoAlibi(u) {
-  if err:=a.forwardToNoAlibi(ctx,raw);err!=nil{log.Printf("forward update to NO ALIBI: %v",err);http.Error(w,"NO ALIBI unavailable",502);return}
- }
+ if err:=a.dispatchToNoAlibi(ctx,raw,u);err!=nil{log.Printf("dispatch update to NO ALIBI: %v",err);http.Error(w,"NO ALIBI unavailable",502);return}
  writeJSON(w,200,map[string]bool{"ok":true})
 }
-func shouldForwardToNoAlibi(u Update) bool {
- if u.Message == nil || strings.TrimSpace(u.Message.Text) == "" {
-  return true
+func (a *App) dispatchToNoAlibi(ctx context.Context, raw []byte, u Update) error {
+ if u.Message != nil && strings.TrimSpace(u.Message.Text) != "" {
+  fields:=strings.Fields(u.Message.Text)
+  if len(fields)>0 {
+   command:=strings.ToLower(strings.Split(fields[0],"@")[0])
+   // Consent commands are exclusively handled by WHO'S CHAT.
+   if command=="/share" || command=="/stop_share" { return nil }
+  }
  }
- fields := strings.Fields(u.Message.Text)
- if len(fields) == 0 {
-  return true
- }
- command := strings.ToLower(strings.Split(fields[0], "@")[0])
- // These consent commands are owned exclusively by WHO'S CHAT.
- return command != "/share" && command != "/stop_share"
+ if a.noalibi==nil { return fmt.Errorf("embedded NO ALIBI engine is not initialized") }
+ return a.noalibi.HandleUpdate(ctx,raw)
 }
 
-func (a *App) forwardToNoAlibi(ctx context.Context, raw []byte) error {
- req,err:=http.NewRequestWithContext(ctx,http.MethodPost,a.noalibiURL,strings.NewReader(string(raw)))
- if err!=nil{return err}
- req.Header.Set("Content-Type","application/json")
- req.Header.Set("X-NO-ALIBI-Webhook-Secret",a.noalibiSecret)
- client:=&http.Client{Timeout:85*time.Second}
- resp,err:=client.Do(req);if err!=nil{return err};defer resp.Body.Close()
- if resp.StatusCode<200||resp.StatusCode>=300{return fmt.Errorf("internal NO ALIBI endpoint returned HTTP %d",resp.StatusCode)}
- return nil
+func firstNonEmpty(values ...string) string {
+ for _, value:=range values { if strings.TrimSpace(value)!="" { return strings.TrimSpace(value) } }
+ return ""
+}
+func envOr(key, fallback string) string {
+ if value:=strings.TrimSpace(os.Getenv(key)); value!="" { return value }
+ return fallback
+}
+func envInt(key string, fallback int) int {
+ value:=strings.TrimSpace(os.Getenv(key)); if value=="" { return fallback }
+ parsed,err:=strconv.Atoi(value); if err!=nil || parsed<=0 { return fallback }
+ return parsed
 }
 func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
  tx,err:=a.db.Begin(ctx); if err!=nil{return err}; defer tx.Rollback(ctx)
