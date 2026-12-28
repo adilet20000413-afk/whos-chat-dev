@@ -1,0 +1,102 @@
+package noalibi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+)
+
+type Config struct {
+	BotToken string
+	AdminUserID string
+	AdminUserIDs string
+	DatabaseURL string
+	WebAddr string
+	WebPublicURL string
+	WebToken string
+	MediaMaxMB int
+	MediaBackfillBatch int
+	MediaBackfillIntervalSec int
+	MediaBackfillLookbackHours int
+	PhotoRetentionDays int
+}
+
+type Engine struct {
+	bot *bot.Bot
+	store *MessageStore
+	access *AccessControl
+	web *WebServer
+	mediaMaxBytes int64
+	cancel context.CancelFunc
+}
+
+func NewEngine(parent context.Context, cfg Config) (*Engine, error) {
+	if strings.TrimSpace(cfg.BotToken) == "" {
+		return nil, errors.New("NO ALIBI requires the shared BOT_TOKEN")
+	}
+	if strings.TrimSpace(cfg.DatabaseURL) == "" {
+		return nil, errors.New("NOALIBI_DATABASE_URL is required")
+	}
+	adminID, err := strconv.ParseInt(strings.TrimSpace(cfg.AdminUserID), 10, 64)
+	if err != nil || adminID <= 0 {
+		return nil, errors.New("YOUR_USER_ID or ADMIN_TELEGRAM_ID must be a positive Telegram user ID")
+	}
+	if cfg.MediaMaxMB <= 0 { cfg.MediaMaxMB = 50 }
+	if cfg.MediaBackfillBatch <= 0 { cfg.MediaBackfillBatch = 40 }
+	if cfg.MediaBackfillIntervalSec <= 0 { cfg.MediaBackfillIntervalSec = 30 }
+	if cfg.MediaBackfillLookbackHours <= 0 { cfg.MediaBackfillLookbackHours = 24 }
+	if cfg.PhotoRetentionDays <= 0 { cfg.PhotoRetentionDays = 20 }
+	if strings.TrimSpace(cfg.WebAddr) == "" { cfg.WebAddr = ":8090" }
+
+	InitBotStyleFromEnv()
+	store, err := NewMessageStore(parent, cfg.DatabaseURL)
+	if err != nil { return nil, fmt.Errorf("initialize NO ALIBI database: %w", err) }
+	b, err := bot.New(cfg.BotToken, bot.WithHTTPClient(60*time.Second, &http.Client{Timeout: 75*time.Second}))
+	if err != nil { store.Close(); return nil, fmt.Errorf("initialize shared Telegram bot client: %w", err) }
+	access := NewAccessControl(adminID, cfg.AdminUserIDs)
+	if updated, err := store.RecalculateOwnerFlags(parent); err != nil {
+		log.Printf("NO ALIBI owner flags recalculation failed: %v", err)
+	} else if updated > 0 { log.Printf("NO ALIBI owner flags recalculated: %d message(s)", updated) }
+
+	ctx, cancel := context.WithCancel(parent)
+	engine := &Engine{bot:b, store:store, access:access, mediaMaxBytes:int64(cfg.MediaMaxMB)<<20, cancel:cancel}
+	startPhotoRetentionWorker(ctx, store, cfg.PhotoRetentionDays, time.Hour)
+	startMediaBackfillWorker(ctx, store, b, engine.mediaMaxBytes,
+		time.Duration(cfg.MediaBackfillIntervalSec)*time.Second,
+		cfg.MediaBackfillBatch, time.Duration(cfg.MediaBackfillLookbackHours)*time.Hour)
+	engine.web = NewWebServer(store, b, cfg.WebAddr, cfg.WebToken, engine.mediaMaxBytes)
+	go func() {
+		if err := engine.web.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("NO ALIBI web server stopped: %v", err)
+			cancel()
+		}
+	}()
+	if strings.TrimSpace(cfg.WebPublicURL) != "" { log.Printf("NO ALIBI web UI: %s", cfg.WebPublicURL) }
+	return engine, nil
+}
+
+func (e *Engine) HandleUpdate(ctx context.Context, raw []byte) error {
+	if e == nil { return nil }
+	var update models.Update
+	if err := json.Unmarshal(raw, &update); err != nil { return fmt.Errorf("decode NO ALIBI update: %w", err) }
+	handleUpdate(ctx, e.bot, &update, e.store, e.access, e.mediaMaxBytes, "", "")
+	return nil
+}
+
+func (e *Engine) Close(ctx context.Context) error {
+	if e == nil { return nil }
+	if e.cancel != nil { e.cancel() }
+	var err error
+	if e.web != nil { err = e.web.Shutdown(ctx) }
+	if e.store != nil { e.store.Close() }
+	return err
+}
