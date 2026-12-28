@@ -1,7 +1,7 @@
 name: Go build
 on:
   push:
-    branches: ["main", "master", "feature/noalibi-miniapp-integration"]
+    branches: ["main", "master", "feature/noalibi-miniapp-integration", "fix/start-webhook-embedded-noalibi"]
   pull_request:
     branches: ["main", "master"]
 jobs:
@@ -31,7 +31,7 @@ jobs:
           docker compose config --quiet
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version: "1.25"
       - run: go mod tidy
       - run: go mod download
       - name: Validate PostgreSQL migration (idempotent)
