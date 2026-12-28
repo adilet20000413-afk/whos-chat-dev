@@ -48,7 +48,7 @@ func TestForwardToNoAlibiRejectsNon2xx(t *testing.T) {
 	defer server.Close()
 
 	app := &App{noalibiURL: server.URL, noalibiSecret: "secret"}
-	err := app.forwardToNoAlibi(t.Context(), []byte(strings.TrimSpace(`{"update_id":1}`)))
+	err := app.forwardToNoAlibi(context.Background(), []byte(strings.TrimSpace(`{"update_id":1}`)))
 	if err == nil {
 		t.Fatal("expected non-2xx response to be returned as an error")
 	}
