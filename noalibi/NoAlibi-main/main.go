@@ -36,7 +36,11 @@ func main() {
 	}
 	accessControl := NewAccessControl(yourUserID, os.Getenv("ADMIN_USER_IDS"))
 
-	databaseURL := os.Getenv("NOALIBI_DATABASE_URL")
+	databaseURL := strings.TrimSpace(os.Getenv("NOALIBI_DATABASE_URL"))
+	if databaseURL == "" {
+		// Keep the standalone NO ALIBI compose setup backward-compatible.
+		databaseURL = strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	}
 	if databaseURL == "" {
 		log.Fatal("NOALIBI_DATABASE_URL is not set")
 	}
