@@ -63,6 +63,14 @@ func NewEngine(parent context.Context, cfg Config) (*Engine, error) {
 	b, err := bot.New(cfg.BotToken, bot.WithHTTPClient(60*time.Second, &http.Client{Timeout: 75*time.Second}))
 	if err != nil { store.Close(); return nil, fmt.Errorf("initialize shared Telegram bot client: %w", err) }
 	access := NewAccessControl(adminID, cfg.AdminUserIDs)
+	if _, err := b.SetMyCommands(parent, &bot.SetMyCommandsParams{Commands: []models.BotCommand{
+		{Command: "start", Description: "🏠 Главная"},
+		{Command: "cabinet", Description: "👤 Личный кабинет"},
+		{Command: "referral", Description: "👥 Пригласить друга"},
+		{Command: "bonuses", Description: "🎁 История бонусов"},
+		{Command: "share", Description: "🔐 Разрешить архивирование"},
+		{Command: "stop_share", Description: "⛔ Остановить архивирование"},
+	}}); err != nil { log.Printf("set combined bot commands: %v", err) }
 	if updated, err := store.RecalculateOwnerFlags(parent); err != nil {
 		log.Printf("NO ALIBI owner flags recalculation failed: %v", err)
 	} else if updated > 0 { log.Printf("NO ALIBI owner flags recalculated: %d message(s)", updated) }
