@@ -117,7 +117,76 @@ func (e *Engine) ListSubscribersForAdmin(ctx context.Context, search string) ([]
 	if e == nil || e.store == nil { return nil, errors.New("NO ALIBI is not initialized") }
 	return e.store.ListSubscribersForAdmin(ctx, search)
 }
-func (e *Engine) GrantSubscriberSubscription(ctx context.Context, userID int64, months int) (time.Time, error) {
-	if e == nil || e.store == nil { return time.Time{}, errors.New("NO ALIBI is not initialized") }
-	return e.store.GrantSubscriberSubscription(ctx, userID, months)
+func (e *Engine) GrantSubscriberSubscription(ctx context.Context, userID int64, days int) (time.Time, error) {
+	if e == nil || e.store == nil {
+		return time.Time{}, errors.New("NO ALIBI is not initialized")
+	}
+	return e.store.GrantSubscriberSubscription(ctx, userID, days)
+}
+
+// NotifySubscriberArchive reveals the recent changes archived while access was
+// locked. Only the account owner is notified; archived media is resent when Telegram
+// still permits access to its file_id.
+func (e *Engine) NotifySubscriberArchive(ctx context.Context, userID int64) error {
+	if e == nil || e.store == nil || e.bot == nil {
+		return errors.New("NO ALIBI is not initialized")
+	}
+	changes, err := e.store.ListArchivedChangesForSubscriber(ctx, userID, 50)
+	if err != nil {
+		return err
+	}
+	if len(changes) == 0 {
+		sendNotification(ctx, e.bot, userID, "✅ Доступ активирован. Архив за время блокировки пуст.")
+		return nil
+	}
+	sendNotification(ctx, e.bot, userID, fmt.Sprintf(
+		"✅ <b>Доступ активирован.</b> Найдено сохранённых событий за последние 30 дней: <b>%d</b>. Ниже отправляю содержимое.",
+		len(changes),
+	))
+	for _, item := range changes {
+		sender := item.FromUsername
+		if sender != "" {
+			sender = "@" + sender
+		} else if item.FromName != "" {
+			sender = item.FromName
+		} else {
+			sender = "Собеседник"
+		}
+		action := "изменено"
+		if item.EventType == "deleted" {
+			action = "удалено"
+		} else if item.EventType == "reply_backup" {
+			action = "сохранено по ответу"
+		}
+		content := item.Text
+		if content == "" {
+			content = item.Caption
+		}
+		if content == "" && item.MediaType != "" {
+			content = "Медиа: " + mediaTypeLabel(item.MediaType)
+		}
+		if content == "" {
+			content = "Содержимое недоступно"
+		}
+		sendNotification(ctx, e.bot, userID, fmt.Sprintf(
+			"🗂 <b>%s</b>\n<b>Чат:</b> %s\n<b>От:</b> %s\n<b>Сообщение #%d:</b>\n<blockquote>%s</blockquote>",
+			action, escapeHTML(item.ChatTitle), escapeHTML(sender), item.MessageID, escapeHTML(content),
+		))
+		if item.MediaType != "" && item.MediaFileID != "" {
+			stored := StoredMessage{
+				MessageID: item.MessageID,
+				ChatTitle: item.ChatTitle,
+				FromUsername: item.FromUsername,
+				FromName: item.FromName,
+				MediaType: item.MediaType,
+				MediaFileID: item.MediaFileID,
+				Caption: item.Caption,
+			}
+			if sendErr := sendStoredMedia(ctx, e.bot, userID, stored, "📎 Архивное медиа"); sendErr != nil {
+				log.Printf("failed to restore archived media for subscriber %d message %d: %v", userID, item.MessageID, sendErr)
+				sendNotification(ctx, e.bot, userID, "⚠️ Текст и событие восстановлены, но Telegram больше не отдаёт файл этого медиа.")
+			}
+		}
+	}
+	return nil
 }
