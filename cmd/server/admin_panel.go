@@ -6,6 +6,7 @@ import (
  "net/http"
  "os"
  "log"
+ "math"
  "strconv"
  "strings"
  "time"
@@ -70,7 +71,7 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
  case "/api/admin/customer-request":
   if r.Method!=http.MethodPost||isRoot {http.Error(w,"forbidden",403);return}
   var in customerTariffRequest
-  if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil||in.Count<1||in.Count>100||(in.Plan!="private"&&in.Plan!="full") {http.Error(w,"invalid plan or count",400);return}
+  if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil||in.Count<1||(in.Plan!="private"&&in.Plan!="full") {http.Error(w,"invalid plan or count",400);return}
   var active bool
   if err:=a.db.QueryRow(r.Context(),`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,uid).Scan(&active);err!=nil||!active {http.Error(w,"active admin license required",403);return}
   amount,priceErr:=customerTariffAmount(in.Plan,in.Count)
@@ -86,7 +87,7 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
 }
 
 func customerTariffAmount(plan string,count int)(int,error) {
- if count<1||count>100 {return 0,fmt.Errorf("customer count must be between 1 and 100")}
+ if count<1||int64(count)>int64(math.MaxInt32)/2000 {return 0,fmt.Errorf("customer count is outside the supported payment range")}
  switch plan {
  case "private": return count*1000,nil
  case "full": return count*2000,nil
