@@ -56,7 +56,7 @@ func main() {
  if err=db.Ping(ctx); err!=nil { log.Fatal(err) }
  token:=os.Getenv("BOT_TOKEN"); secret:=os.Getenv("WEBHOOK_SECRET"); adminID:=os.Getenv("ADMIN_TELEGRAM_ID")
  if token=="" || secret=="" || adminID=="" || adminID=="0" { log.Fatal("BOT_TOKEN, WEBHOOK_SECRET and ADMIN_TELEGRAM_ID are required") }
- for _, migrationName := range []string{"001_init.sql","003_admin_licenses.sql","004_license_payments.sql"} {
+ for _, migrationName := range []string{"001_init.sql","003_admin_licenses.sql","004_license_payments.sql","005_admin_managed_customer_access.sql"} {
   migration, readErr := os.ReadFile(filepath.Join("migrations",migrationName))
   if readErr != nil { log.Fatalf("read migration %s: %v",migrationName,readErr) }
   if _, execErr := db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); execErr != nil { log.Fatalf("apply migration %s: %v",migrationName,execErr) }
