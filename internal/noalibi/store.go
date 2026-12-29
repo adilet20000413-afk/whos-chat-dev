@@ -2347,9 +2347,19 @@ func (ms *MessageStore) ListSubscribersForAdmin(ctx context.Context, search stri
 	return out, rows.Err()
 }
 
+func validSubscriptionDays(days int) error {
+	if days != 7 && days != 14 && days != 21 && days != 30 {
+		return errors.New("subscription duration must be 7, 14, 21 or 30 days")
+	}
+	return nil
+}
+
 func (ms *MessageStore) GrantSubscriberSubscription(ctx context.Context, userID int64, days int) (time.Time, error) {
-	if userID <= 0 || (days != 7 && days != 14 && days != 21 && days != 30) {
-		return time.Time{}, errors.New("invalid user id or subscription duration")
+	if userID <= 0 {
+		return time.Time{}, errors.New("invalid user id")
+	}
+	if err := validSubscriptionDays(days); err != nil {
+		return time.Time{}, err
 	}
 	var expires time.Time
 	err := ms.db.QueryRow(ctx, `
