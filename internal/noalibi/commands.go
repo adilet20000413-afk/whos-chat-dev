@@ -33,7 +33,7 @@ if text == "" {
     return
 }
 
-if text == "Бот кантип иштейт?" {
+if text == "Как работает бот?" {
     sendNotification(ctx, b, msg.Chat.ID, howItWorksText())
     return
 }
@@ -106,7 +106,6 @@ if !strings.HasPrefix(text, "/") {
 				log.Printf("failed to send start text: %v", sendErr)
 			}
 
-			sendHowItWorksKeyboard(ctx, b, msg.Chat.ID)
 			return
 		}
 
@@ -138,7 +137,6 @@ if !strings.HasPrefix(text, "/") {
 			}
 		}
 
-		sendHowItWorksKeyboard(ctx, b, msg.Chat.ID)
 		return
 	}
 
@@ -692,7 +690,7 @@ func mainMenu() *models.InlineKeyboardMarkup {
 		InlineKeyboard: [][]models.InlineKeyboardButton{
 			{
 				{
-					Text:              "Подключить",
+					Text:              "🔌 Подключить",
 					IconCustomEmojiID: "5082539494926713909",
 					Style:             "success",
 					URL:               "tg://settings/edit?highlight=edit/chat-automation",
@@ -700,7 +698,7 @@ func mainMenu() *models.InlineKeyboardMarkup {
 			},
 			{
 				{
-					Text:              "Как работает бот",
+					Text:              "🎬 Демонстрация работы бота",
 					IconCustomEmojiID: "5418133868475587618",
 					Style:             "primary",
 					CallbackData:      "demo",
@@ -747,26 +745,21 @@ func handleWebCommand(
 	webPublicURL string,
 	webToken string,
 ) {
-	if strings.TrimSpace(webPublicURL) == "" {
-		sendNotification(
-			ctx,
-			b,
-			userID,
-			"⚠️ Веб-интерфейс не настроен. Проверьте WEB_PUBLIC_URL.",
-		)
+	base := strings.TrimSpace(webPublicURL)
+	token := strings.TrimSpace(webToken)
+	if base == "" || token == "" {
+		sendNotification(ctx, b, userID, "⚠️ Веб-архив не настроен. Обратитесь к администратору.")
 		return
 	}
-
-	sendNotification(
-		ctx,
-		b,
-		userID,
-		fmt.Sprintf(
-			"🌐 <b>Веб-интерфейс NO ALIBI</b>\n\n"+
-				"Ссылка для входа:\n%s",
-			escapeHTML(webPublicURL),
-		),
-	)
+	separator := "?"
+	if strings.Contains(base, "?") {
+		separator = "&"
+	}
+	loginURL := base + separator + "token=" + url.QueryEscape(token)
+	sendNotification(ctx, b, userID, fmt.Sprintf(
+		"🌐 <b>Веб-интерфейс NO ALIBI</b>\n\nСсылка для входа:\n%s",
+		escapeHTML(loginURL),
+	))
 }
 func sendHowItWorksKeyboard(
 	ctx context.Context,
@@ -797,21 +790,21 @@ func sendHowItWorksKeyboard(
 	}
 }
 func howItWorksText() string {
-	return strings.TrimSpace(`
-<b>🙂‍↔️ NO ALIBI кантип иштейт?</b>
+	return strings.TrimSpace(\`
+<b>Как работает NO ALIBI?</b>
 
-1. 🔌 Алгач «Подключить» баскычын басып, Telegram Business аркылуу ботту туташтырасың.
+1. 🔌 Нажмите «Подключить» и добавьте бота в настройках Telegram Business, выдав необходимые разрешения.
 
-2. 💬 Бот туташкандан кийин жаңы келген билдирүүлөрдү көзөмөлдөйт.
+2. 💬 После подключения бот сохраняет только новые сообщения, которые Telegram передаёт через Business API.
 
-3. ✏️ Эгер маектешиң билдирүүнү өзгөртсө, бот сага эскертүү жөнөтөт.
+3. ✏️ При редактировании бот фиксирует изменение и уведомляет вас. Содержимое доступно при активном доступе.
 
-4. 🗑 Эгер билдирүүнү өчүрсө, бот сага эскертүү жөнөтөт.
+4. 🗑 При удалении бот сохраняет доступную копию и отправляет уведомление. Просмотр содержимого требует активного доступа.
 
-5. ⏳ Таймер менен жөнөтүлгөн фото жана видеолорду сактоо мүмкүнчүлүгү бар.
+5. ⏳ Защищённые исчезающие фото и видео могут сохраниться только при ответе на них и только если Telegram разрешает получить файл.
 
-6. 🔔 Бот сен оффлайн болгондо да иштей берет.
+6. 🔔 Сервер принимает доступные обновления, даже когда вы офлайн.
 
-<b>NO ALIBI — переписка под контролем.</b>
-`)
+<b>Важно:</b> сообщения до подключения или не переданные Telegram через Business API восстановить нельзя.
+\`)
 }
