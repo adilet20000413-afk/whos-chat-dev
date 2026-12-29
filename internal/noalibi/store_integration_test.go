@@ -160,10 +160,13 @@ func TestPostgresStoreSchemaTrialAndLockedArchiveLifecycle(t *testing.T) {
 	// event rows recent. Retention must erase both the bytes and Telegram file IDs.
 	if _, err := store.db.Exec(ctx, `
 		UPDATE messages SET media_captured_at = NOW() - INTERVAL '31 days', updated_at = NOW()
-		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571;
+		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571`); err != nil {
+		t.Fatalf("age message media capture timestamp: %v", err)
+	}
+	if _, err := store.db.Exec(ctx, `
 		UPDATE message_events SET media_captured_at = NOW() - INTERVAL '31 days', archived_at = NOW()
 		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571 AND event_type='created'`); err != nil {
-		t.Fatalf("age media capture timestamps: %v", err)
+		t.Fatalf("age event media capture timestamp: %v", err)
 	}
 	cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour)
 	counts, err := store.PurgeExpiredArchiveData(ctx, cutoff)
@@ -192,10 +195,13 @@ func TestPostgresStoreSchemaTrialAndLockedArchiveLifecycle(t *testing.T) {
 	// Independently expire the stored message and event records themselves.
 	if _, err := store.db.Exec(ctx, `
 		UPDATE messages SET updated_at = NOW() - INTERVAL '31 days'
-		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571;
+		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571`); err != nil {
+		t.Fatalf("age message row: %v", err)
+	}
+	if _, err := store.db.Exec(ctx, `
 		UPDATE message_events SET archived_at = NOW() - INTERVAL '31 days'
 		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571`); err != nil {
-		t.Fatalf("age archive rows: %v", err)
+		t.Fatalf("age message event rows: %v", err)
 	}
 	counts, err = store.PurgeExpiredArchiveData(ctx, cutoff)
 	if err != nil {
