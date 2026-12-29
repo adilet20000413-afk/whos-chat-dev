@@ -5,6 +5,7 @@ import (
  "crypto/rand"
  "encoding/hex"
  "fmt"
+ "encoding/json"
  "net/http"
  "strings"
  "time"
@@ -26,6 +27,9 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
  switch command {
  case "/admin_add":
   a.sendTelegram(m.Chat.ID,"Администраторларды Mini App'тагы «Управление» бөлүмүнөн гана кошууга болот.")
+  return true
+ case "/license","/payments","/approve","/reject","/pay":
+  a.sendTelegram(m.Chat.ID,"WHO'S CHAT'та төлөм бот аркылуу жүргүзүлбөйт. Администраторлорду негизги администратор Mini App аркылуу кол менен кошот.")
   return true
  case "/admin_remove":
   if !isRoot {a.sendTelegram(m.Chat.ID,"Бул буйрук негизги администратор үчүн.");return true}
