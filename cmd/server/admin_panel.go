@@ -6,7 +6,6 @@ import (
  "net/http"
  "os"
  "log"
- "math"
  "strconv"
  "strings"
  "time"
@@ -87,7 +86,7 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
 }
 
 func customerTariffAmount(plan string,count int)(int,error) {
- if count<1||int64(count)>int64(math.MaxInt32)/2000 {return 0,fmt.Errorf("customer count is outside the supported payment range")}
+ if count<1||int64(count)>2147483647/2000 {return 0,fmt.Errorf("customer count is outside the supported payment range")}
  switch plan {
  case "private": return count*1000,nil
  case "full": return count*2000,nil
