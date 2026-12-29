@@ -36,13 +36,14 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   if len(fields)!=2 {a.sendTelegram(m.Chat.ID,"Колдонуу: /admin_remove TELEGRAM_ID");return true}
   var id int64
   if _,err:=fmt.Sscan(fields[1],&id);err!=nil||id<=0 {a.sendTelegram(m.Chat.ID,"Telegram ID туура эмес.");return true}
+  if id==mustParseID(a.adminID) { a.sendTelegram(m.Chat.ID,"Владелец аккаунтын өчүрүүгө болбойт."); return true }
   _,err:=a.db.Exec(ctx,`UPDATE service_admins SET is_active=FALSE WHERE telegram_user_id=$1`,id)
   if err==nil {_,_=a.db.Exec(ctx,`UPDATE admin_invites SET is_active=FALSE WHERE admin_user_id=$1`,id)}
   if err!=nil {a.sendTelegram(m.Chat.ID,"Өчүрүүдө ката кетти.")} else {a.sendTelegram(m.Chat.ID,fmt.Sprintf("Администратор өчүрүлдү: %d",id));a.sendTelegram(id,"Администратордук укугуңуз өчүрүлдү.")}
   return true
  case "/admins":
   if !isRoot {a.sendTelegram(m.Chat.ID,"Бул буйрук негизги администратор үчүн.");return true}
-  rows,err:=a.db.Query(ctx,`SELECT telegram_user_id,COALESCE(license_expires_at::text,'лицензия жок'),is_active FROM service_admins ORDER BY created_at DESC LIMIT 100`)
+  rows,err:=a.db.Query(ctx,`SELECT telegram_user_id,COALESCE(license_expires_at::text,'лицензия жок'),is_active FROM service_admins WHERE telegram_user_id<>$1 ORDER BY created_at DESC LIMIT 100`,m.From.ID)
   if err!=nil {a.sendTelegram(m.Chat.ID,"Тизмени алуу мүмкүн болгон жок.");return true}
   defer rows.Close();var lines []string
   for rows.Next(){var id int64;var exp string;var active bool;if rows.Scan(&id,&exp,&active)==nil{lines=append(lines,fmt.Sprintf("%d | %s | active=%t",id,exp,active))}}
@@ -99,7 +100,7 @@ func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
  err=tx.QueryRow(ctx,`UPDATE admin_invites SET uses=uses+1 WHERE token=$1 AND is_active=TRUE AND uses<max_uses AND (expires_at IS NULL OR expires_at>NOW()) RETURNING admin_user_id,plan,duration_months`,token).Scan(&adminID,&plan,&months)
  if err!=nil {a.sendTelegram(m.Chat.ID,"Чакыруу шилтемеси жараксыз же мөөнөтү бүткөн.");return}
  var licensed bool
- err=tx.QueryRow(ctx,`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,adminID).Scan(&licensed)
+ if adminID==mustParseID(a.adminID) { licensed=true } else { err=tx.QueryRow(ctx,`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,adminID).Scan(&licensed) }
  if err!=nil||!licensed {a.sendTelegram(m.Chat.ID,"Бул администратордун лицензиясы активдүү эмес.");return}
  _,err=tx.Exec(ctx,`INSERT INTO invited_customers(telegram_user_id,admin_user_id,username,first_name) VALUES($1,$2,$3,$4)`,m.From.ID,adminID,m.From.Username,m.From.FirstName)
  if err!=nil {a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
