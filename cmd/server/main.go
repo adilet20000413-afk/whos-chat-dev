@@ -207,7 +207,7 @@ func (a *App) sendTelegram(chatID int64,text string){
 }
 func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)error{
  var accountID,ownerID int64
- err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,m.BusinessConnectionID,a.adminID).Scan(&accountID,&ownerID)
+ err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,m.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID,&ownerID)
  if err!=nil{return err}
  // Archive reply-accessible protected/disappearing media only when it was sent
  // by the owner of this authorized Business connection. Never capture another
@@ -255,7 +255,7 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  if err!=nil{return err};return tx.Commit(ctx)
 }
 func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
- var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE`,d.BusinessConnectionID).Scan(&accountID);if err!=nil{return err}
+ var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,d.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID);if err!=nil{return err}
  _,err=a.db.Exec(ctx,`UPDATE messages m SET is_deleted=TRUE,deleted_at=COALESCE(m.deleted_at,NOW()) FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);return err
 }
 func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
