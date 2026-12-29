@@ -1,0 +1,126 @@
+package main
+
+import (
+ "context"
+ "crypto/rand"
+ "encoding/hex"
+ "encoding/json"
+ "fmt"
+ "log"
+ "net/http"
+ "strings"
+ "time"
+
+ "github.com/jackc/pgx/v5"
+)
+
+func randomInviteToken() (string,error) { b:=make([]byte,18); if _,err:=rand.Read(b);err!=nil{return "",err}; return hex.EncodeToString(b),nil }
+
+func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
+ if m.From==nil || m.Chat.Type!="private" || strings.TrimSpace(m.Text)=="" { return false }
+ fields:=strings.Fields(m.Text); if len(fields)==0{return false}
+ command:=strings.ToLower(strings.Split(fields[0],"@")[0])
+ isRoot:=fmt.Sprint(m.From.ID)==a.adminID
+ switch command {
+ case "/admin_add":
+  if !isRoot { a.sendTelegram(m.Chat.ID,"Бул буйрук негизги администратор үчүн."); return true }
+  if len(fields)!=2 {a.sendTelegram(m.Chat.ID,"Колдонуу: /admin_add TELEGRAM_ID");return true}
+  var id int64
+  if _,err:=fmt.Sscan(fields[1],&id);err!=nil||id<=0 {a.sendTelegram(m.Chat.ID,"Telegram ID туура эмес.");return true}
+  _,err:=a.db.Exec(ctx,`INSERT INTO service_admins(telegram_user_id,is_active) VALUES($1,TRUE) ON CONFLICT(telegram_user_id) DO UPDATE SET is_active=TRUE`,id)
+  if err!=nil {a.sendTelegram(m.Chat.ID,"Администраторду кошууда ката кетти.");return true}
+  a.sendTelegram(m.Chat.ID,fmt.Sprintf("Администратор кошулду: %d. Лицензия алуу үчүн ал /license буйругун жөнөтсүн.",id));a.sendTelegram(id,"Сиз WHO'S CHAT администратору болуп кошулдуңуз. 5 000 сомдук бир жылдык лицензия үчүн /license жазыңыз.");return true
+ case "/admin_remove":
+  if !isRoot {a.sendTelegram(m.Chat.ID,"Бул буйрук негизги администратор үчүн.");return true}
+  if len(fields)!=2 {a.sendTelegram(m.Chat.ID,"Колдонуу: /admin_remove TELEGRAM_ID");return true}
+  var id int64;if _,err:=fmt.Sscan(fields[1],&id);err!=nil||id<=0{a.sendTelegram(m.Chat.ID,"Telegram ID туура эмес.");return true}
+  _,err:=a.db.Exec(ctx,`UPDATE service_admins SET is_active=FALSE WHERE telegram_user_id=$1`,id)
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Өчүрүүдө ката кетти.")}else{a.sendTelegram(m.Chat.ID,fmt.Sprintf("Администратор өчүрүлдү: %d",id));a.sendTelegram(id,"Администратордук укугуңуз өчүрүлдү.")}
+  return true
+ case "/admins":
+  if !isRoot {a.sendTelegram(m.Chat.ID,"Бул буйрук негизги администратор үчүн.");return true}
+  rows,err:=a.db.Query(ctx,`SELECT telegram_user_id,COALESCE(license_expires_at::text,'лицензия жок'),is_active FROM service_admins ORDER BY created_at DESC LIMIT 100`)
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Тизмени алуу мүмкүн болгон жок.");return true}
+  defer rows.Close(); var lines []string
+  for rows.Next(){var id int64;var exp string;var active bool;if rows.Scan(&id,&exp,&active)==nil{lines=append(lines,fmt.Sprintf("%d | %s | active=%t",id,exp,active))}}
+  if len(lines)==0{lines=append(lines,"Администратор жок.")}
+  a.sendTelegram(m.Chat.ID,strings.Join(lines,"\n"));return true
+ case "/license":
+  var active bool
+  err:=a.db.QueryRow(ctx,`SELECT is_active FROM service_admins WHERE telegram_user_id=$1`,m.From.ID).Scan(&active)
+  if err!=nil||!active{a.sendTelegram(m.Chat.ID,"Сиз администратор катары катталган жоксуз.");return true}
+  var id int64
+  err=a.db.QueryRow(ctx,`INSERT INTO license_payments(payer_user_id,admin_user_id,amount_som,purpose) VALUES($1,$1,5000,'admin_license') RETURNING id`,m.From.ID).Scan(&id)
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Ачык төлөм өтүнүчүңүз бар же базага ката кетти.");return true}
+  a.sendTelegram(m.Chat.ID,fmt.Sprintf("Лицензия төлөмү №%d түзүлдү. Баасы: 5 000 сом, мөөнөтү: 1 жыл. MBANK аркылуу төлөп, чек маалыматын негизги администраторго жөнөтүңүз. Төлөм кол менен ырасталат.",id));a.sendTelegram(m.Chat.ID,"Төлөмдү текшерүү үчүн негизги администраторго чек/квитанцияны жибериңиз.");return true
+ case "/invite":
+  var active bool
+  err:=a.db.QueryRow(ctx,`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,m.From.ID).Scan(&active)
+  if err!=nil||!active{a.sendTelegram(m.Chat.ID,"Чакыруу шилтемесин алуу үчүн активдүү бир жылдык лицензия керек.");return true}
+  token,err:=randomInviteToken();if err!=nil{a.sendTelegram(m.Chat.ID,"Шилтеме түзүлбөй калды.");return true}
+  _,err=a.db.Exec(ctx,`INSERT INTO admin_invites(token,admin_user_id,max_uses,expires_at) VALUES($1,$2,100000,NOW()+INTERVAL '1 year')`,token,m.From.ID)
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Шилтеме сакталбай калды.");return true}
+  username,err:=a.botUsername(ctx);if err!=nil{a.sendTelegram(m.Chat.ID,"Боттун username'ин алуу мүмкүн болгон жок.");return true}
+  a.sendTelegram(m.Chat.ID,"Сиздин жеке чакыруу шилтемеңиз:\nhttps://t.me/"+username+"?start="+token);return true
+ case "/pay":
+  var adminID int64
+  err:=a.db.QueryRow(ctx,`SELECT admin_user_id FROM invited_customers WHERE telegram_user_id=$1`,m.From.ID).Scan(&adminID)
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Адегенде администратордун чакыруу шилтемеси аркылуу кириңиз.");return true}
+  var id int64
+  err=a.db.QueryRow(ctx,`INSERT INTO license_payments(payer_user_id,admin_user_id,customer_user_id,amount_som,purpose) VALUES($1,$2,$1,5000,'customer_access') RETURNING id`,m.From.ID,adminID).Scan(&id)
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Ачык төлөм өтүнүчүңүз бар же базага ката кетти.");return true}
+  a.sendTelegram(m.Chat.ID,fmt.Sprintf("Төлөм өтүнүчү №%d түзүлдү. Баасы: 5 000 сом, мөөнөтү: 1 жыл. Төлөм кол менен ырасталгандан кийин Mini App ачылат.",id));return true
+ case "/approve","/reject":
+  if !isRoot {a.sendTelegram(m.Chat.ID,"Төлөмдөрдү негизги администратор гана ырастайт.");return true}
+  if len(fields)!=2{a.sendTelegram(m.Chat.ID,"Колдонуу: /approve ID же /reject ID");return true}
+  var id int64;if _,err:=fmt.Sscan(fields[1],&id);err!=nil||id<=0{a.sendTelegram(m.Chat.ID,"Төлөм ID туура эмес.");return true}
+  if command=="/reject" {
+   tag,err:=a.db.Exec(ctx,`UPDATE license_payments SET status='rejected',reviewed_at=NOW(),reviewed_by=$2 WHERE id=$1 AND status='pending'`,id,m.From.ID)
+   if err!=nil||tag.RowsAffected()==0{a.sendTelegram(m.Chat.ID,"Өтүнүч табылган жок же мурда каралган.")}else{a.sendTelegram(m.Chat.ID,fmt.Sprintf("Төлөм №%d четке кагылды.",id))}
+   return true
+  }
+  tx,err:=a.db.Begin(ctx);if err!=nil{a.sendTelegram(m.Chat.ID,"Базага туташуу катасы.");return true};defer tx.Rollback(ctx)
+  var payer,adminID int64;var customerID *int64;var purpose string
+  err=tx.QueryRow(ctx,`SELECT payer_user_id,admin_user_id,customer_user_id,purpose FROM license_payments WHERE id=$1 AND status='pending' FOR UPDATE`,id).Scan(&payer,&adminID,&customerID,&purpose)
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Өтүнүч табылган жок же мурда каралган.");return true}
+  expiry:=time.Now().AddDate(1,0,0)
+  if purpose=="admin_license" {
+   _,err=tx.Exec(ctx,`UPDATE service_admins SET license_expires_at=GREATEST(COALESCE(license_expires_at,NOW()),NOW())+INTERVAL '1 year',license_paid_at=NOW(),is_active=TRUE WHERE telegram_user_id=$1`,adminID)
+  } else if customerID!=nil {
+   _,err=tx.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,approved_by,expires_at) VALUES($1,$2,'full','active',5000,NOW(),$3,$4)`,adminID,*customerID,m.From.ID,expiry)
+  } else {err=fmt.Errorf("customer ID missing")}
+  if err==nil {_,err=tx.Exec(ctx,`UPDATE license_payments SET status='approved',reviewed_at=NOW(),reviewed_by=$2,license_expires_at=$3 WHERE id=$1`,id,m.From.ID,expiry)}
+  if err==nil {err=tx.Commit(ctx)}
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Төлөмдү бекитүү ишке ашкан жок.");return true}
+  a.sendTelegram(m.Chat.ID,fmt.Sprintf("Төлөм №%d бекитилди. Лицензия 1 жылга активдешти.",id));a.sendTelegram(payer,fmt.Sprintf("Төлөм №%d ырасталды. WHO'S CHAT уруксатыңыз активдүү.",id));return true
+ case "/start":
+  if len(fields)>1 {a.activateInvite(ctx,m,fields[1]);return true}
+  return false
+ }
+ return false
+}
+
+func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
+ tx,err:=a.db.Begin(ctx);if err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо убактылуу иштебей жатат.");return};defer tx.Rollback(ctx)
+ var adminID int64
+ err=tx.QueryRow(ctx,`UPDATE admin_invites SET uses=uses+1 WHERE token=$1 AND is_active=TRUE AND uses<max_uses AND (expires_at IS NULL OR expires_at>NOW()) RETURNING admin_user_id`,token).Scan(&adminID)
+ if err!=nil{a.sendTelegram(m.Chat.ID,"Чакыруу шилтемеси жараксыз же мөөнөтү бүткөн.");return}
+ var licensed bool
+ err=tx.QueryRow(ctx,`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,adminID).Scan(&licensed)
+ if err!=nil||!licensed{a.sendTelegram(m.Chat.ID,"Бул администратордун лицензиясы активдүү эмес.");return}
+ _,err=tx.Exec(ctx,`INSERT INTO invited_customers(telegram_user_id,admin_user_id,username,first_name) VALUES($1,$2,$3,$4) ON CONFLICT(telegram_user_id) DO NOTHING`,m.From.ID,adminID,m.From.Username,m.From.FirstName)
+ if err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
+ if err=tx.Commit(ctx);err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
+ a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Архивге кирүү үчүн /pay аркылуу 5 000 сомдук бир жылдык уруксатка төлөм өтүнүчүн түзүңүз.")
+}
+
+func (a *App) botUsername(ctx context.Context)(string,error){
+ req,err:=http.NewRequestWithContext(ctx,http.MethodGet,"https://api.telegram.org/bot"+a.token+"/getMe",nil);if err!=nil{return "",err}
+ resp,err:=(&http.Client{Timeout:8*time.Second}).Do(req);if err!=nil{return "",err};defer resp.Body.Close()
+ var result struct{OK bool `json:"ok"`;Result struct{Username string `json:"username"`}`json:"result"`}
+ if err=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return "",err};if !result.OK||result.Result.Username==""{return "",fmt.Errorf("getMe did not return bot username")}
+ return result.Result.Username,nil
+}
+
+var _ = pgx.ErrNoRows
+var _ = log.Printf
