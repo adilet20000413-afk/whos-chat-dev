@@ -2,6 +2,7 @@ package main
 
 import (
  "encoding/json"
+ "errors"
  "fmt"
  "log"
  "net/http"
@@ -9,6 +10,7 @@ import (
  "strconv"
  "strings"
  "time"
+ "github.com/jackc/pgx/v5"
 )
 
 func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +74,26 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
   }
   writeJSON(w,200,map[string]any{"role":"admin","license_active":active,"invite_link":link,"customer_count":len(customers),"customers":customers});return
 
+ case "/api/admin/noalibi-users":
+  if !isRoot { http.Error(w,"forbidden",403); return }
+  if a.noalibi == nil { http.Error(w,"NO ALIBI is not initialized",503); return }
+  if r.Method == http.MethodGet {
+   users,err:=a.noalibi.ListSubscribersForAdmin(r.Context(),r.URL.Query().Get("q"))
+   if err!=nil { http.Error(w,"NO ALIBI users could not be loaded",500); return }
+   writeJSON(w,200,map[string]any{"users":users,"count":len(users)}); return
+  }
+  if r.Method == http.MethodPost {
+   var in struct { TelegramUserID int64 `json:"telegram_user_id"`; Months int `json:"months"` }
+   if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil || in.TelegramUserID<=0 || (in.Months!=1 && in.Months!=2 && in.Months!=3) {
+    http.Error(w,"Telegram ID жана 1, 2 же 3 айлык мөөнөттү туура киргизиңиз",400); return
+   }
+   expires,err:=a.noalibi.GrantSubscriberSubscription(r.Context(),in.TelegramUserID,in.Months)
+   if errors.Is(err,pgx.ErrNoRows) { http.Error(w,"Бул колдонуучу NO ALIBI ботко азырынча кире элек. Адегенде /start басышы керек.",404); return }
+   if err!=nil { http.Error(w,"NO ALIBI жазылуусун активдештирүүдө ката кетти",500); return }
+   a.sendTelegram(in.TelegramUserID,fmt.Sprintf("✅ NO ALIBI жазылууңуз %d айга активдешти. Мөөнөтү: %s",in.Months,expires.Format("02.01.2006")))
+   writeJSON(w,200,map[string]any{"ok":true,"telegram_user_id":in.TelegramUserID,"months":in.Months,"subscription_until":expires}); return
+  }
+  http.Error(w,"method not allowed",405); return
  case "/api/admin/owner-invite":
   if !isRoot { http.Error(w,"forbidden",403); return }
   if r.Method != http.MethodPost { http.Error(w,"method not allowed",405); return }
