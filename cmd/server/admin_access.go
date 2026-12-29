@@ -124,10 +124,13 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   expiry:=oneYearFrom(time.Now())
   if purpose=="admin_license" {
    _,err=tx.Exec(ctx,`UPDATE service_admins SET license_expires_at=GREATEST(COALESCE(license_expires_at,NOW()),NOW())+INTERVAL '1 year',license_paid_at=NOW(),is_active=TRUE WHERE telegram_user_id=$1`,adminID)
-   if err==nil { _,err=tx.Exec(ctx,`UPDATE archive_entitlements SET expires_at=(SELECT license_expires_at FROM service_admins WHERE telegram_user_id=$1) WHERE admin_user_id=$1 AND status='active'`,adminID) }
+   if err==nil { _,err=tx.Exec(ctx,`UPDATE archive_entitlements SET expires_at=(SELECT license_expires_at FROM service_admins WHERE telegram_user_id=$1) WHERE admin_user_id=$1 AND status='active' AND expires_at>NOW()`,adminID) }
   } else if purpose=="customer_access" && requestedCount>0 && (requestedPlan=="private"||requestedPlan=="full") {
    token,tokenErr:=randomInviteToken();if tokenErr!=nil{err=tokenErr}else{
-    _,err=tx.Exec(ctx,`INSERT INTO admin_invites(token,admin_user_id,max_uses,expires_at,plan,entitlement_expires_at,payment_id) VALUES($1,$2,$3,NOW()+INTERVAL '30 days',$4,NOW()+INTERVAL '30 days',$5)`,token,adminID,requestedCount,requestedPlan,id)
+    var inviteRows int64
+    inviteTag,inviteErr:=tx.Exec(ctx,`INSERT INTO admin_invites(token,admin_user_id,max_uses,expires_at,plan,entitlement_expires_at,payment_id) SELECT $1,telegram_user_id,$2,LEAST(NOW()+INTERVAL '30 days',license_expires_at),$3,LEAST(NOW()+INTERVAL '30 days',license_expires_at),$4 FROM service_admins WHERE telegram_user_id=$5 AND is_active=TRUE AND license_expires_at>NOW()`,token,requestedCount,requestedPlan,id,adminID)
+    err=inviteErr
+    if err==nil {inviteRows=inviteTag.RowsAffected();if inviteRows==0{err=fmt.Errorf("admin license is not active")}}
     if err==nil {_,err=tx.Exec(ctx,`UPDATE license_payments SET invite_token=$2 WHERE id=$1`,id,token)}
    }
   } else if customerID!=nil {
