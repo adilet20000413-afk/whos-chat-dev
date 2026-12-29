@@ -170,7 +170,8 @@ func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
  _,err=tx.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,expires_at) VALUES($1,$2,$3,'active',0,NOW(),$4) ON CONFLICT(admin_user_id,customer_user_id) DO UPDATE SET plan=EXCLUDED.plan,status='active',expires_at=EXCLUDED.expires_at,approved_at=NOW()`,adminID,m.From.ID,plan,*entitlementExpiry)
  if err!=nil{a.sendTelegram(m.Chat.ID,"Кардар уруксатын берүүдө ката кетти.");return}
  if err=tx.Commit(ctx);err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
- a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Тарифтик уруксатыңыз активдүү.")
+ if miniURL:=strings.TrimSpace(os.Getenv("MINI_APP_URL"));strings.HasPrefix(miniURL,"https://"){if err:=setPersonalMiniAppMenu(a.token,miniURL,m.From.ID);err!=nil{log.Printf("set customer Mini App menu: %v",err)}}
+ a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Тарифтик уруксатыңыз активдүү. Mini App'ты төмөнкү менюдан ачыңыз.")
  a.sendTelegram(adminID,fmt.Sprintf("Жаңы кардар чакыруу шилтемеңиз аркылуу катталды: %d. Тариф: %s.",m.From.ID,plan))
 }
 
