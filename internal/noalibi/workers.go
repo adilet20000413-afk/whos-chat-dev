@@ -12,9 +12,11 @@ func startPhotoRetentionWorker(ctx context.Context, store *MessageStore, retenti
 	if retentionDays <= 0 || interval <= 0 { return }
 	runCleanup := func() {
 		cutoff := time.Now().UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
-		updated, err := store.PurgePhotoBytesOlderThan(ctx, cutoff)
-		if err != nil { log.Printf("photo retention cleanup failed: %v", err); return }
-		if updated > 0 { log.Printf("photo retention cleanup: purged %d photo payload(s) older than %d day(s)", updated, retentionDays) }
+		counts, err := store.PurgeExpiredArchiveData(ctx, cutoff)
+		if err != nil { log.Printf("archive retention cleanup failed: %v", err); return }
+		if counts.Messages+counts.Events+counts.Media > 0 {
+			log.Printf("archive retention cleanup: removed %d message(s), %d event(s), %d media payload(s) older than %d day(s)", counts.Messages, counts.Events, counts.Media, retentionDays)
+		}
 	}
 	runCleanup()
 	ticker := time.NewTicker(interval)
