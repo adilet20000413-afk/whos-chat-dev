@@ -283,7 +283,7 @@ func (a *App) authorize(w http.ResponseWriter, r *http.Request) bool {
 	}
 	authDate, _ := strconv.ParseInt(values.Get("auth_date"), 10, 64)
 	authTime := time.Unix(authDate, 0)
-	if authDate <= 0 || time.Since(authTime) > 15*time.Minute || authTime.After(time.Now().Add(60*time.Second)) {
+	if authDate <= 0 || time.Since(authTime) > 24*time.Hour || authTime.After(time.Now().Add(60*time.Second)) {
 		http.Error(w, "expired init data", http.StatusUnauthorized)
 		return false
 	}
@@ -369,8 +369,8 @@ func (a *App) chats(w http.ResponseWriter,r *http.Request) {
    WHERE e.customer_user_id=a.customer_user_id
      AND e.admin_user_id=a.admin_user_id
      AND e.status='active' AND e.expires_at>NOW()
-     AND s.is_active=TRUE AND s.license_expires_at>NOW()
-     AND ($2=e.customer_user_id OR $2=e.admin_user_id)
+     AND ($2=$3 OR (s.is_active=TRUE AND s.license_expires_at>NOW()))
+     AND ($2=$3 OR $2=e.customer_user_id OR $2=e.admin_user_id)
      AND (e.plan='full' OR c.chat_type='private')
  ))
  ORDER BY c.last_message_at DESC NULLS LAST LIMIT 300`,aid,mustUserID(r),mustParseID(a.adminID))
@@ -401,8 +401,8 @@ func (a *App) messages(w http.ResponseWriter,r *http.Request) {
    WHERE e.customer_user_id=a.customer_user_id
      AND e.admin_user_id=a.admin_user_id
      AND e.status='active' AND e.expires_at>NOW()
-     AND s.is_active=TRUE AND s.license_expires_at>NOW()
-     AND ($2=e.customer_user_id OR $2=e.admin_user_id)
+     AND ($2=$3 OR (s.is_active=TRUE AND s.license_expires_at>NOW()))
+     AND ($2=$3 OR $2=e.customer_user_id OR $2=e.admin_user_id)
      AND (e.plan='full' OR c.chat_type='private')
  ))
  ORDER BY m.sent_at ASC LIMIT 1000`,cid,mustUserID(r),mustParseID(a.adminID))
@@ -428,8 +428,8 @@ func (a *App) revisions(w http.ResponseWriter,r *http.Request) {
    WHERE e.customer_user_id=a.customer_user_id
      AND e.admin_user_id=a.admin_user_id
      AND e.status='active' AND e.expires_at>NOW()
-     AND s.is_active=TRUE AND s.license_expires_at>NOW()
-     AND ($2=e.customer_user_id OR $2=e.admin_user_id)
+     AND ($2=$3 OR (s.is_active=TRUE AND s.license_expires_at>NOW()))
+     AND ($2=$3 OR $2=e.customer_user_id OR $2=e.admin_user_id)
      AND (e.plan='full' OR c.chat_type='private')
  ))
  ORDER BY v.captured_at ASC LIMIT 2000`,cid,mustUserID(r),mustParseID(a.adminID))
@@ -458,8 +458,8 @@ func (a *App) media(w http.ResponseWriter,r *http.Request) {
    WHERE e.customer_user_id=a.customer_user_id
      AND e.admin_user_id=a.admin_user_id
      AND e.status='active' AND e.expires_at>NOW()
-     AND s.is_active=TRUE AND s.license_expires_at>NOW()
-     AND ($2=e.customer_user_id OR $2=e.admin_user_id)
+     AND ($2=$3 OR (s.is_active=TRUE AND s.license_expires_at>NOW()))
+     AND ($2=$3 OR $2=e.customer_user_id OR $2=e.admin_user_id)
      AND (e.plan='full' OR c.chat_type='private')
  ))
  AND m.media_file_id<>''`,mid,mustUserID(r),mustParseID(a.adminID)).Scan(&fileID,&storedMIME,&kind,&storedBytes)
@@ -514,8 +514,8 @@ func (a *App) revisionMedia(w http.ResponseWriter,r *http.Request) {
    WHERE e.customer_user_id=a.customer_user_id
      AND e.admin_user_id=a.admin_user_id
      AND e.status='active' AND e.expires_at>NOW()
-     AND s.is_active=TRUE AND s.license_expires_at>NOW()
-     AND ($2=e.customer_user_id OR $2=e.admin_user_id)
+     AND ($2=$3 OR (s.is_active=TRUE AND s.license_expires_at>NOW()))
+     AND ($2=$3 OR $2=e.customer_user_id OR $2=e.admin_user_id)
      AND (e.plan='full' OR c.chat_type='private')
  ))
  AND v.media_file_id<>''`,rid,mustUserID(r),mustParseID(a.adminID)).Scan(&fileID,&mime,&kind,&data)
