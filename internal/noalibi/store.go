@@ -2102,7 +2102,7 @@ func (ms *MessageStore) ListArchivedChangesForSubscriber(ctx context.Context, us
 		  ON m.business_connection_id = e.business_connection_id
 		 AND m.chat_id = e.chat_id
 		 AND m.message_id = e.message_id
-		WHERE e.event_type IN ('edited', 'deleted', 'reply_backup')
+		WHERE e.event_type IN ('edited_before', 'edited', 'deleted', 'reply_backup')
 		  AND e.access_locked = TRUE
 		  AND e.archived_at >= NOW() - INTERVAL '30 days'
 		ORDER BY e.archived_at ASC, e.id ASC
@@ -2133,6 +2133,15 @@ func (ms *MessageStore) MarkLatestArchiveEventLocked(ctx context.Context, busine
 }
 
 // RecordReplyBackupEvent creates an audit event even when the original message snapshot already existed.
+// RecordEditBeforeSnapshot preserves the pre-edit contents before SaveMessage overwrites the current snapshot.
+func (ms *MessageStore) RecordEditBeforeSnapshot(ctx context.Context, businessConnectionID string, chatID int64, messageID int, locked bool) error {
+	_, err := ms.db.Exec(ctx, `
+		INSERT INTO message_events (conversation_id, business_connection_id, chat_id, message_id, event_type, actor_user_id, text, caption, media_type, media_file_id, created_at, archived_at, access_locked)
+		SELECT m.conversation_id, m.business_connection_id, m.chat_id, m.message_id, 'edited_before', m.from_user_id, m.text, m.caption, m.media_type, m.media_file_id, NOW(), NOW(), $4
+		FROM messages m WHERE m.business_connection_id = $1 AND m.chat_id = $2 AND m.message_id = $3
+	`, businessConnectionID, chatID, messageID, locked)
+	return err
+}
 func (ms *MessageStore) RecordReplyBackupEvent(ctx context.Context, businessConnectionID string, chatID int64, messageID int, locked bool) error {
 	_, err := ms.db.Exec(ctx, `
 		INSERT INTO message_events (conversation_id, business_connection_id, chat_id, message_id, event_type, actor_user_id, text, caption, media_type, media_file_id, created_at, archived_at, access_locked)
