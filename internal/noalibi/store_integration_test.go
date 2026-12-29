@@ -156,12 +156,53 @@ func TestPostgresStoreSchemaTrialAndLockedArchiveLifecycle(t *testing.T) {
 	}, "created"); err != nil {
 		t.Fatalf("save media retention sample: %v", err)
 	}
-	counts, err := store.PurgeExpiredArchiveData(ctx, time.Now().UTC().Add(24*time.Hour))
-	if err != nil {
-		t.Fatalf("run rolling retention cleanup: %v", err)
+	// Make the media payload older than 30 days while keeping the message and
+	// event rows recent. Retention must erase both the bytes and Telegram file IDs.
+	if _, err := store.db.Exec(ctx, `
+		UPDATE messages SET media_captured_at = NOW() - INTERVAL '31 days', updated_at = NOW()
+		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571;
+		UPDATE message_events SET media_captured_at = NOW() - INTERVAL '31 days', archived_at = NOW()
+		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571 AND event_type='created'`); err != nil {
+		t.Fatalf("age media capture timestamps: %v", err)
 	}
-	if counts.Messages == 0 || counts.Events == 0 || counts.Media == 0 {
-		t.Fatalf("retention did not clean every archive layer: %+v", counts)
+	cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour)
+	counts, err := store.PurgeExpiredArchiveData(ctx, cutoff)
+	if err != nil {
+		t.Fatalf("run media retention cleanup: %v", err)
+	}
+	if counts.Media < 2 {
+		t.Fatalf("expected message and event media references to expire, got %+v", counts)
+	}
+	var messageFileID string
+	var messageBytes []byte
+	if err := store.db.QueryRow(ctx, `SELECT media_file_id, media_bytes FROM messages WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571`).Scan(&messageFileID, &messageBytes); err != nil {
+		t.Fatalf("read media row after cleanup: %v", err)
+	}
+	if messageFileID != "" || len(messageBytes) != 0 {
+		t.Fatalf("expired message media remains recoverable: file_id=%q bytes=%d", messageFileID, len(messageBytes))
+	}
+	var eventFileID string
+	if err := store.db.QueryRow(ctx, `SELECT media_file_id FROM message_events WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571 AND event_type='created'`).Scan(&eventFileID); err != nil {
+		t.Fatalf("read event media after cleanup: %v", err)
+	}
+	if eventFileID != "" {
+		t.Fatalf("expired event media file_id remains recoverable: %q", eventFileID)
+	}
+
+	// Independently expire the stored message and event records themselves.
+	if _, err := store.db.Exec(ctx, `
+		UPDATE messages SET updated_at = NOW() - INTERVAL '31 days'
+		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571;
+		UPDATE message_events SET archived_at = NOW() - INTERVAL '31 days'
+		WHERE business_connection_id='ci-business-connection' AND chat_id=991234568 AND message_id=991234571`); err != nil {
+		t.Fatalf("age archive rows: %v", err)
+	}
+	counts, err = store.PurgeExpiredArchiveData(ctx, cutoff)
+	if err != nil {
+		t.Fatalf("run record retention cleanup: %v", err)
+	}
+	if counts.Messages == 0 || counts.Events == 0 {
+		t.Fatalf("retention did not clean old archive rows: %+v", counts)
 	}
 }
 
