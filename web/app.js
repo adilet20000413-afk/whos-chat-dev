@@ -130,15 +130,15 @@ async function loadAdminPanel(){
    host.append(list);
    const noalibiBox=sectionTitle("NO ALIBI — пользователи","Пользователи, которые уже открыли общий Telegram-бот и зарегистрировались в NO ALIBI. Здесь можно активировать подписку на 1, 2 или 3 месяца.");
    const noalibiID=node("input","admin-input");noalibiID.type="number";noalibiID.min="1";noalibiID.placeholder="Telegram ID пользователя NO ALIBI";
-   const noalibiMonths=node("select","admin-input");noalibiMonths.append(new Option("1 месяц","1"),new Option("2 месяца","2"),new Option("3 месяца","3"));noalibiMonths.value="1";
+   const noalibiPeriod=node("select","admin-input");noalibiPeriod.append(new Option("7 дней — 79 сом","7"),new Option("14 дней — 149 сом","14"),new Option("21 день — 199 сом","21"),new Option("30 дней — 249 сом","30"));noalibiPeriod.value="7";
    const noalibiGrant=node("button","primary","Активировать NO ALIBI");
    const noalibiStatus=node("small","admin-muted","");
-   noalibiGrant.onclick=async()=>{const id=Number(noalibiID.value);if(!Number.isSafeInteger(id)||id<=0){alert("Введите корректный Telegram ID.");return}noalibiGrant.disabled=true;try{const result=await adminPost("/api/admin/noalibi-users",{telegram_user_id:id,months:Number(noalibiMonths.value)});noalibiStatus.textContent="Доступ активирован до "+new Date(result.subscription_until).toLocaleDateString();await refreshNoAlibiUsers()}catch(e){alert(e.message)}finally{noalibiGrant.disabled=false}};
+   noalibiGrant.onclick=async()=>{const id=Number(noalibiID.value);if(!Number.isSafeInteger(id)||id<=0){alert("Введите корректный Telegram ID.");return}noalibiGrant.disabled=true;try{const result=await adminPost("/api/admin/noalibi-users",{telegram_user_id:id,days:Number(noalibiPeriod.value)});noalibiStatus.textContent="Доступ активирован до "+new Date(result.subscription_until).toLocaleDateString();await refreshNoAlibiUsers()}catch(e){alert(e.message)}finally{noalibiGrant.disabled=false}};
    const noalibiSearch=node("input","admin-input");noalibiSearch.type="search";noalibiSearch.placeholder="Поиск по ID, имени или username";
    const noalibiList=node("div","admin-list");
    async function refreshNoAlibiUsers(){try{const q=encodeURIComponent(noalibiSearch.value.trim());const result=await api("/api/admin/noalibi-users?q="+q);noalibiList.replaceChildren();if(!result.users.length){noalibiList.append(node("div","empty","Пользователей NO ALIBI пока нет. Они появятся после /start в боте."));return}result.users.forEach(u=>{const row=node("div","admin-row");const details=node("div","admin-row-info");details.append(node("strong","",(u.full_name||u.username||"Пользователь")+" · ID "+u.user_id),node("small","",((u.username?"@"+u.username+" · ":"")+(u.subscription_until?"Подписка до "+new Date(u.subscription_until).toLocaleDateString():"Без активной подписки")+" · "+(u.business_connected?"Business подключён":"Business не подключён"))));const choose=node("button","secondary","Выбрать ID");choose.onclick=()=>{noalibiID.value=u.user_id;noalibiID.focus()};row.append(details,choose);noalibiList.append(row)})}catch(e){noalibiList.replaceChildren(node("div","empty",e.message))}}
    noalibiSearch.addEventListener("input",()=>refreshNoAlibiUsers());
-   noalibiBox.append(noalibiID,noalibiMonths,noalibiGrant,noalibiStatus,noalibiSearch,noalibiList);host.append(noalibiBox);refreshNoAlibiUsers();
+   noalibiBox.append(noalibiID,noalibiPeriod,noalibiGrant,noalibiStatus,noalibiSearch,noalibiList);host.append(noalibiBox);refreshNoAlibiUsers();
    const ownerDock=node("button","owner-client-add","👥 Клиент кошуу");
    ownerDock.type="button";
    ownerDock.onclick=()=>ownerBox.scrollIntoView({behavior:"smooth",block:"start"});
