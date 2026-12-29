@@ -183,6 +183,7 @@ func (ms *MessageStore) initSchema(ctx context.Context) error {
 			media_filename TEXT,
 			media_mime TEXT,
 			media_bytes BYTEA,
+			media_captured_at TIMESTAMPTZ,
 			reply_to_message_id INT,
 			backed_up BOOLEAN NOT NULL DEFAULT FALSE,
 			is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
