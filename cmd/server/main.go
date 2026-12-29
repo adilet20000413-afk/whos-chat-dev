@@ -98,6 +98,7 @@ func main() {
  mux.HandleFunc("/api/revision-media",a.revisionMedia)
  mux.HandleFunc("/api/admin/overview",a.adminPanel)
  mux.HandleFunc("/api/admin/admins",a.adminPanel)
+ mux.HandleFunc("/api/admin/owner-invite",a.adminPanel)
  mux.Handle("/",http.FileServer(http.Dir("web")))
  port:=os.Getenv("PORT"); if port=="" {port="8080"}
  srv:=&http.Server{Addr:":"+port,Handler:securityHeaders(mux),ReadHeaderTimeout:5*time.Second,IdleTimeout:60*time.Second}
