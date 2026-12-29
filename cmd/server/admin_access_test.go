@@ -31,3 +31,20 @@ func TestCustomerTariffAmountRejectsInvalidInput(t *testing.T) {
   if _,err:=customerTariffAmount(tt.plan,tt.count);err==nil{t.Fatalf("expected error for %s/%d",tt.plan,tt.count)}
  }
 }
+
+func TestIsAdminInviteToken(t *testing.T) {
+	valid := "0123456789abcdef0123456789abcdef0123"
+	if !isAdminInviteToken(valid) {
+		t.Fatal("valid 36-character lowercase hex invite token rejected")
+	}
+	for _, token := range []string{
+		"ref_123456",
+		"123456",
+		"0123456789abcdef0123456789abcdef012G",
+		"0123456789ABCDEF0123456789ABCDEF0123",
+	} {
+		if isAdminInviteToken(token) {
+			t.Fatalf("non-WHO'S CHAT token accepted as admin invite: %q", token)
+		}
+	}
+}
