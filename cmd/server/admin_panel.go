@@ -40,6 +40,7 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
       WHERE admin_user_id=s.telegram_user_id AND s.telegram_user_id<>$1 AND is_active=TRUE
       ORDER BY created_at DESC LIMIT 1
     ) inv ON TRUE
+    WHERE s.telegram_user_id<>$1
     GROUP BY s.telegram_user_id,inv.token
     ORDER BY s.created_at DESC`,uid)
    if err!=nil {http.Error(w,"database error",500);return}; defer rows.Close()
