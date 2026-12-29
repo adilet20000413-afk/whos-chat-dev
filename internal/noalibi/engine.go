@@ -136,13 +136,14 @@ func (e *Engine) NotifySubscriberArchive(ctx context.Context, userID int64) erro
 		return err
 	}
 	if len(changes) == 0 {
-		sendNotification(ctx, e.bot, userID, "✅ Доступ активирован. Архив за время блокировки пуст.")
+		sendNotification(ctx, e.bot, userID, "✅ Доступ активирован. Событий, сохранённых в период блокировки, нет.")
 		return nil
 	}
 	sendNotification(ctx, e.bot, userID, fmt.Sprintf(
 		"✅ <b>Доступ активирован.</b> Найдено сохранённых событий за последние 30 дней: <b>%d</b>. Ниже отправляю содержимое.",
 		len(changes),
 	))
+	deliveredEventIDs := make([]int64, 0, len(changes))
 	for _, item := range changes {
 		sender := item.FromUsername
 		if sender != "" {
@@ -169,7 +170,11 @@ func (e *Engine) NotifySubscriberArchive(ctx context.Context, userID int64) erro
 			content = "Содержимое недоступно"
 		}
 		sendNotification(ctx, e.bot, userID, fmt.Sprintf(
-			"🗂 <b>%s</b>\n<b>Чат:</b> %s\n<b>От:</b> %s\n<b>Сообщение #%d:</b>\n<blockquote>%s</blockquote>",
+			"🗂 <b>%s</b>
+<b>Чат:</b> %s
+<b>От:</b> %s
+<b>Сообщение #%d:</b>
+<blockquote>%s</blockquote>",
 			action, escapeHTML(item.ChatTitle), escapeHTML(sender), item.MessageID, escapeHTML(content),
 		))
 		if item.MediaType != "" && item.MediaFileID != "" {
@@ -187,6 +192,10 @@ func (e *Engine) NotifySubscriberArchive(ctx context.Context, userID int64) erro
 				sendNotification(ctx, e.bot, userID, "⚠️ Текст и событие восстановлены, но Telegram больше не отдаёт файл этого медиа.")
 			}
 		}
+		deliveredEventIDs = append(deliveredEventIDs, item.EventID)
+	}
+	if err := e.store.MarkArchivedEventsDelivered(ctx, deliveredEventIDs); err != nil {
+		return fmt.Errorf("mark restored archive events as delivered: %w", err)
 	}
 	return nil
 }
