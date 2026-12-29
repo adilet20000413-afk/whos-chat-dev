@@ -201,6 +201,9 @@ if update.CallbackQuery != nil {
 
 		
 if !hasActiveConnectionAccess(ctx, store, access, edited.BusinessConnectionID) {
+		if err := store.MarkLatestArchiveEventLocked(ctx, edited.BusinessConnectionID, edited.Chat.ID, edited.ID, "edited"); err != nil {
+			log.Printf("failed to mark locked edit event: %v", err)
+		}
 		notifyRecipientsByConnection(ctx, b, store, edited.BusinessConnectionID,
 			"✏️ Зафиксировано изменение сообщения. Содержимое сохранено в архиве и будет доступно после активации доступа.")
 		return
@@ -284,6 +287,9 @@ if original.IsOwner {
 }
 
 			if !hasActiveConnectionAccess(ctx, store, nil, bizConnID) {
+				if err := store.MarkLatestArchiveEventLocked(ctx, bizConnID, chatID, messageID, "deleted"); err != nil {
+					log.Printf("failed to mark locked delete event: %v", err)
+				}
 				notifyUserIDs(ctx, b, recipientIDs, "🗑 Сообщение удалено. Содержимое сохранено в архиве и будет доступно после активации доступа.")
 				continue
 			}
@@ -529,14 +535,18 @@ func maybeBackupMediaOnReply(
 			EventTime:            eventTime,
 		}
 
-		if err := store.SaveMessage(ctx, snapshot, "reply_backup"); err != nil {
+		if err := store.SaveMessage(ctx, snapshot, "created"); err != nil {
 			log.Printf("failed to create replied message snapshot for backup: %v", err)
 		} else {
 			exists = true
 		}
 	}
 
-	if !hasActiveConnectionAccess(ctx, store, access, msg.BusinessConnectionID) {
+	lockedAccess := !hasActiveConnectionAccess(ctx, store, access, msg.BusinessConnectionID)
+	if err := store.RecordReplyBackupEvent(ctx, msg.BusinessConnectionID, msg.Chat.ID, repliedID, lockedAccess); err != nil {
+		log.Printf("failed to record protected-media reply event: %v", err)
+	}
+	if lockedAccess {
 		if exists {
 			if _, err := store.MarkBackedUp(ctx, msg.BusinessConnectionID, msg.Chat.ID, repliedID); err != nil {
 				log.Printf("failed to mark locked reply media as backed up: %v", err)
