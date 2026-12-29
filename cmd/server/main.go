@@ -56,6 +56,7 @@ func main() {
  if err=db.Ping(ctx); err!=nil { log.Fatal(err) }
  token:=os.Getenv("BOT_TOKEN"); secret:=os.Getenv("WEBHOOK_SECRET"); adminID:=os.Getenv("ADMIN_TELEGRAM_ID")
  if token=="" || secret=="" || adminID=="" || adminID=="0" { log.Fatal("BOT_TOKEN, WEBHOOK_SECRET and ADMIN_TELEGRAM_ID are required") }
+ if !validWebhookSecret(secret) { log.Fatal("WEBHOOK_SECRET must be a random secret of at least 32 characters; replace the example value") }
  for _, migrationName := range []string{"001_init.sql","003_admin_licenses.sql","004_license_payments.sql","005_admin_managed_customer_access.sql","006_customer_tariffs.sql","007_unlimited_paid_customer_seats.sql","008_manual_admin_invites.sql"} {
   migration, readErr := os.ReadFile(filepath.Join("migrations",migrationName))
   if readErr != nil { log.Fatalf("read migration %s: %v",migrationName,readErr) }
@@ -107,6 +108,20 @@ func main() {
  log.Printf("WHO'S CHAT listening on :%s",port); log.Fatal(srv.ListenAndServe())
 }
 func securityHeaders(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("X-Frame-Options","SAMEORIGIN");next.ServeHTTP(w,r)})}
+func validWebhookSecret(raw string) bool {
+	secret := strings.TrimSpace(raw)
+	lower := strings.ToLower(secret)
+	if len(secret) < 32 {
+		return false
+	}
+	for _, placeholder := range []string{"replace", "change_me", "your_secret", "your_token"} {
+		if strings.Contains(lower, placeholder) {
+			return false
+		}
+	}
+	return true
+}
+
 func registerTelegramWebhook(token, webhookURL, secret string) error {
  parsed, err := url.Parse(webhookURL)
  if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
