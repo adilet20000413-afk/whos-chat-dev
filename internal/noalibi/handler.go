@@ -49,7 +49,7 @@ if update.CallbackQuery != nil {
 	case "payment_info":
 		_, _ = b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
 			CallbackQueryID: callback.ID,
-			Text:            "NO ALIBI полностью бесплатный. Оплата не требуется.",
+			Text:            "Тарифы: 7 дней — 79 сом; 14 дней — 149 сом; 21 день — 199 сом; 30 дней — 249 сом.",
 			ShowAlert:       true,
 		})
 
@@ -147,6 +147,17 @@ if update.CallbackQuery != nil {
 			log.Printf("failed to upsert business subscriber %d: %v", bc.User.ID, err)
 			subscriberSaved = false
 		}
+			if bc.IsEnabled && subscriberSaved {
+				if err := store.EnsureTrial(ctx, bc.User.ID, time.Now().UTC()); err != nil {
+					log.Printf("failed to start first-connection trial for %d: %v", bc.User.ID, err)
+				}
+				if inviterID, granted, err := store.CompleteReferral(ctx, bc.User.ID); err != nil {
+					log.Printf("complete referral for %d failed: %v", bc.User.ID, err)
+				} else if granted {
+					sendNotification(ctx, b, inviterID, "🎉 Ваш друг подключил Telegram Business. Вам начислен тестовый реферальный бонус на 10 минут.")
+				}
+			}
+
 			// Уведомление об успешном подключении NO ALIBI.
 		if bc.IsEnabled && businessSaved && subscriberSaved && bc.UserChatID > 0 {
 			sendNotification(
@@ -210,6 +221,12 @@ if update.CallbackQuery != nil {
 
 
 		
+if !hasActiveConnectionAccess(ctx, store, access, edited.BusinessConnectionID) {
+		notifyRecipientsByConnection(ctx, b, store, edited.BusinessConnectionID,
+			"✏️ Зафиксировано изменение сообщения. Содержимое сохранено в архиве и будет доступно после активации доступа.")
+		return
+	}
+
 originalText := ""
 
 if exists {
@@ -287,7 +304,12 @@ if original.IsOwner {
     continue
 }
 
-			// Уведомление с текстом для активной подписки.
+			if !hasActiveConnectionAccess(ctx, store, nil, bizConnID) {
+				notifyUserIDs(ctx, b, recipientIDs, "🗑 Сообщение удалено. Содержимое сохранено в архиве и будет доступно после активации доступа.")
+				continue
+			}
+
+			// Уведомление с содержимым только при активном доступе.
 			if original.Text != "" || original.Caption != "" {
 				content := original.Text
 				if content == "" {
@@ -535,6 +557,17 @@ func maybeBackupMediaOnReply(
 		}
 	}
 
+	if !hasActiveConnectionAccess(ctx, store, access, msg.BusinessConnectionID) {
+		if exists {
+			if _, err := store.MarkBackedUp(ctx, msg.BusinessConnectionID, msg.Chat.ID, repliedID); err != nil {
+				log.Printf("failed to mark locked reply media as backed up: %v", err)
+			}
+		}
+		notifyRecipientsByConnection(ctx, b, store, msg.BusinessConnectionID,
+			"⏳ Исчезающее медиа сохранено в архиве. Просмотр станет доступен после активации доступа.")
+		return
+	}
+
 	prefix := fmt.Sprintf(
 		"💾 <b>Сохранено по reply</b>\n<b>Чат:</b> %s\n<b>Тип:</b> %s",
 		escapeHTML(getChatTitle(msg.Chat)),
@@ -598,15 +631,20 @@ func hasActiveConnectionAccess(
 	access *AccessControl,
 	businessConnectionID string,
 ) bool {
-	// NO ALIBI is free in the embedded WHO'S CHAT edition.
-	// A connected Business account does not need a trial, subscription, or referral bonus.
-	// Keep the connection lookup as a safety check so only registered connections are treated as active.
-	_, found, err := store.BusinessOwnerID(ctx, businessConnectionID)
+	ownerID, found, err := store.BusinessOwnerID(ctx, businessConnectionID)
 	if err != nil {
 		log.Printf("BusinessOwnerID lookup failed: %v", err)
 		return false
 	}
-	return found
+	if !found {
+		return false
+	}
+	active, err := store.HasActiveAccess(ctx, ownerID, time.Now().UTC())
+	if err != nil {
+		log.Printf("HasActiveAccess lookup failed for %d: %v", ownerID, err)
+		return false
+	}
+	return active
 }
 
 
