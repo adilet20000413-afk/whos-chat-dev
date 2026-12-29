@@ -207,7 +207,8 @@ func (ms *MessageStore) initSchema(ctx context.Context) error {
 			media_type TEXT,
 			media_file_id TEXT,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			access_locked BOOLEAN NOT NULL DEFAULT FALSE
 		)`,
 		`CREATE TABLE IF NOT EXISTS business_accounts (
 			business_connection_id TEXT PRIMARY KEY,
@@ -232,6 +233,8 @@ func (ms *MessageStore) initSchema(ctx context.Context) error {
 		)`,
 		`ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_captured_at TIMESTAMPTZ`,
 		`ALTER TABLE message_events ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+		`ALTER TABLE message_events ADD COLUMN IF NOT EXISTS access_locked BOOLEAN NOT NULL DEFAULT FALSE`,
+		`UPDATE messages SET media_captured_at = first_seen_at WHERE media_bytes IS NOT NULL AND media_captured_at IS NULL`,
 		`ALTER TABLE bot_subscribers ADD COLUMN IF NOT EXISTS delivery_chat_id BIGINT`,
 		`ALTER TABLE bot_subscribers ADD COLUMN IF NOT EXISTS trial_started_at TIMESTAMPTZ`,
 `ALTER TABLE bot_subscribers ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ`,
