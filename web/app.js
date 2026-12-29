@@ -80,9 +80,9 @@ async function loadAdminPanel(){
    host.append(summary);
    const request=sectionTitle("Заказать места для клиентов","Тариф действует 1 месяц. Оплата проверяется главным администратором.");
    const plan=node("select","admin-input");plan.append(new Option("Только личные чаты — 1 000 сом / человек","private"),new Option("Чаты + каналы + группы — 2 000 сом / человек","full"));
-   const count=node("input","admin-input");count.type="number";count.min="1";count.max="100";count.value="1";
+   const count=node("input","admin-input");count.type="number";count.min="1";count.value="1";
    const price=node("strong","admin-price","Итого: 1 000 сом / месяц");
-   const updatePrice=()=>{const n=Math.max(1,Math.min(100,Number(count.value)||1));price.textContent="Итого: "+(n*(plan.value==="full"?2000:1000)).toLocaleString("ru-RU")+" сом / месяц"};plan.onchange=updatePrice;count.oninput=updatePrice;
+   const updatePrice=()=>{const n=Math.max(1,Number(count.value)||1);price.textContent="Итого: "+(n*(plan.value==="full"?2000:1000)).toLocaleString("ru-RU")+" сом / месяц"};plan.onchange=updatePrice;count.oninput=updatePrice;
    const send=node("button","primary","Отправить заявку");send.onclick=async()=>{try{const result=await adminPost("/api/admin/customer-request",{plan:plan.value,count:Number(count.value)});alert("Заявка №"+result.payment_id+" отправлена. Сумма: "+result.amount_som+" сом. После проверки главный администратор пришлёт вам персональную ссылку.");await loadAdminPanel()}catch(e){alert(e.message)}};
    request.append(plan,count,price,send);host.append(request);
    const customers=sectionTitle("Мои клиенты","");
