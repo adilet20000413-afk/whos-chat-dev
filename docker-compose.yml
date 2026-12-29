@@ -33,7 +33,7 @@ services:
       PHOTO_RETENTION_DAYS: ${PHOTO_RETENTION_DAYS:-30}
       ADMIN_USER_IDS: ${ADMIN_USER_IDS:-}
       WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-}
-      WEB_UI_TOKEN: ${WEB_UI_TOKEN:-}
+      WEB_UI_TOKEN: ${WEB_UI_TOKEN:?Set WEB_UI_TOKEN to a random value of at least 32 characters}
     ports:
       - "8080:8080"
       - "8090:8090"
