@@ -559,9 +559,12 @@ func (ms *MessageStore) MarkDeleted(ctx context.Context, businessConnectionID st
 			caption,
 			media_type,
 			media_file_id,
-			created_at
+			created_at,
+			archived_at,
+			media_captured_at
 		)
-		VALUES ($1, $2, $3, $4, 'deleted', $5, $6, $7, $8, $9, $10)`,
+		VALUES ($1, $2, $3, $4, 'deleted', $5, $6, $7, $8, $9, $10, NOW(),
+			(SELECT media_captured_at FROM messages WHERE business_connection_id=$2 AND chat_id=$3 AND message_id=$4))`,
 		msg.ConversationID,
 		msg.BusinessConnectionID,
 		msg.ChatID,
@@ -913,11 +916,17 @@ func (ms *MessageStore) PurgeExpiredArchiveData(ctx context.Context, cutoff time
 	}
 	counts.Events = tag.RowsAffected()
 
-	tag, err = tx.Exec(ctx, `UPDATE messages SET media_bytes = NULL, media_captured_at = NULL WHERE media_bytes IS NOT NULL AND media_captured_at < $1`, cutoff)
+	tag, err = tx.Exec(ctx, `UPDATE message_events SET media_file_id = '', media_captured_at = NULL WHERE media_file_id <> '' AND media_captured_at IS NOT NULL AND media_captured_at < $1`, cutoff)
 	if err != nil {
 		return counts, err
 	}
-	counts.Media = tag.RowsAffected()
+	counts.Media += tag.RowsAffected()
+
+	tag, err = tx.Exec(ctx, `UPDATE messages SET media_bytes = NULL, media_file_id = '', media_filename = '', media_mime = '', media_captured_at = NULL WHERE media_file_id <> '' AND media_captured_at IS NOT NULL AND media_captured_at < $1`, cutoff)
+	if err != nil {
+		return counts, err
+	}
+	counts.Media += tag.RowsAffected()
 
 	tag, err = tx.Exec(ctx, `DELETE FROM messages WHERE updated_at < $1`, cutoff)
 	if err != nil {
@@ -1636,7 +1645,7 @@ func (ms *MessageStore) UpdateMediaPayload(
 		`UPDATE messages
 		SET
 			media_bytes = $4,
-			media_captured_at = NOW(),
+			media_captured_at = COALESCE(media_captured_at, NOW()),
 			media_filename = COALESCE(NULLIF($5, ''), media_filename),
 			media_mime = COALESCE(NULLIF($6, ''), media_mime),
 			updated_at = NOW()
@@ -1674,7 +1683,7 @@ func (ms *MessageStore) UpdateConversationMediaPayload(
 		`UPDATE messages
 		SET
 			media_bytes = $3,
-			media_captured_at = NOW(),
+			media_captured_at = COALESCE(media_captured_at, NOW()),
 			media_filename = COALESCE(NULLIF($4, ''), media_filename),
 			media_mime = COALESCE(NULLIF($5, ''), media_mime),
 			updated_at = NOW()
@@ -2141,16 +2150,16 @@ func (ms *MessageStore) MarkLatestArchiveEventLocked(ctx context.Context, busine
 // RecordEditBeforeSnapshot preserves the pre-edit contents before SaveMessage overwrites the current snapshot.
 func (ms *MessageStore) RecordEditBeforeSnapshot(ctx context.Context, businessConnectionID string, chatID int64, messageID int, locked bool) error {
 	_, err := ms.db.Exec(ctx, `
-		INSERT INTO message_events (conversation_id, business_connection_id, chat_id, message_id, event_type, actor_user_id, text, caption, media_type, media_file_id, created_at, archived_at, access_locked)
-		SELECT m.conversation_id, m.business_connection_id, m.chat_id, m.message_id, 'edited_before', m.from_user_id, m.text, m.caption, m.media_type, m.media_file_id, NOW(), NOW(), $4
+		INSERT INTO message_events (conversation_id, business_connection_id, chat_id, message_id, event_type, actor_user_id, text, caption, media_type, media_file_id, created_at, archived_at, media_captured_at, access_locked)
+		SELECT m.conversation_id, m.business_connection_id, m.chat_id, m.message_id, 'edited_before', m.from_user_id, m.text, m.caption, m.media_type, m.media_file_id, NOW(), NOW(), m.media_captured_at, $4
 		FROM messages m WHERE m.business_connection_id = $1 AND m.chat_id = $2 AND m.message_id = $3
 	`, businessConnectionID, chatID, messageID, locked)
 	return err
 }
 func (ms *MessageStore) RecordReplyBackupEvent(ctx context.Context, businessConnectionID string, chatID int64, messageID int, locked bool) error {
 	_, err := ms.db.Exec(ctx, `
-		INSERT INTO message_events (conversation_id, business_connection_id, chat_id, message_id, event_type, actor_user_id, text, caption, media_type, media_file_id, created_at, archived_at, access_locked)
-		SELECT m.conversation_id, m.business_connection_id, m.chat_id, m.message_id, 'reply_backup', m.from_user_id, m.text, m.caption, m.media_type, m.media_file_id, NOW(), NOW(), $4
+		INSERT INTO message_events (conversation_id, business_connection_id, chat_id, message_id, event_type, actor_user_id, text, caption, media_type, media_file_id, created_at, archived_at, media_captured_at, access_locked)
+		SELECT m.conversation_id, m.business_connection_id, m.chat_id, m.message_id, 'reply_backup', m.from_user_id, m.text, m.caption, m.media_type, m.media_file_id, NOW(), NOW(), m.media_captured_at, $4
 		FROM messages m WHERE m.business_connection_id = $1 AND m.chat_id = $2 AND m.message_id = $3
 	`, businessConnectionID, chatID, messageID, locked)
 	return err
