@@ -200,10 +200,14 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  var accountID,ownerID int64
  err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE`,m.BusinessConnectionID).Scan(&accountID,&ownerID)
  if err!=nil{return err}
- // Preserve the original reply-gated handling for protected/disappearing photo and video media.
+ // Archive reply-accessible protected/disappearing media only when it was sent
+ // by the owner of this authorized Business connection. Never capture another
+ // participant's protected media through a reply.
  if m.ReplyToMessage!=nil && m.ReplyToMessage.HasProtectedContent {
   replied:=*m.ReplyToMessage
-  if len(replied.Photo)>0 || replied.Video!=nil {
+  ownerSent:=replied.From!=nil && replied.From.ID==ownerID
+  hasSupportedMedia:=len(replied.Photo)>0 || replied.Video!=nil || replied.Voice!=nil || replied.VideoNote!=nil
+  if ownerSent && hasSupportedMedia {
    replied.BusinessConnectionID=m.BusinessConnectionID; replied.ReplyToMessage=nil; replied.HasProtectedContent=false
    if err:=a.saveBusinessMessage(ctx,replied,false); err!=nil && !errors.Is(err,pgx.ErrNoRows) {return err}
   }
