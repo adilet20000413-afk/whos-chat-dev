@@ -36,9 +36,18 @@ function renderMessageMedia(m,bubble){
   case "video": case "animation": el=node("video","media");el.controls=true;el.playsInline=true;break;
   case "video_note": el=node("video","media roundVideo");el.controls=true;el.playsInline=true;break;
   case "sticker_video": el=node("video","media");el.controls=true;el.playsInline=true;break;
-  case "sticker_animated": el=node("a","mediaLink","Анимированный стикер (TGS) — открыть файл");el.target="_blank";el.rel="noopener";break;
+  case "sticker_animated": case "sticker_video": case "sticker": {
+   const pack=(m.media_file_name||"").trim();
+   const link=node("a","stickerTap");
+   if(pack){link.href="https://t.me/addstickers/"+encodeURIComponent(pack);link.target="_blank";link.rel="noopener";link.title="Открыть набор стикеров"}
+   else {link.href="#";link.title="Набор этого стикера недоступен"}
+   if(m.media_kind==="sticker_animated"){el=node("div","sticker animatedSticker")}
+   else if(m.media_kind==="sticker_video"){el=node("video","sticker");el.muted=true;el.loop=true;el.autoplay=true;el.playsInline=true}
+   else {el=node("img","sticker");el.alt="Стикер"}
+   link.append(el);bubble.append(link);loadMedia(m.id,el,m.media_kind);return;
+  }
   case "voice": case "audio": el=node("audio","media");el.controls=true;break;
-  case "sticker": el=node("img","sticker");el.alt="Стикер";break;
+
   case "location": case "venue": case "contact": bubble.append(node("div","mediaInfo",m.text||"Вложение"));return;
   default: el=node("a","mediaLink","Загрузка файла…");el.target="_blank";el.rel="noopener";break;
  }
