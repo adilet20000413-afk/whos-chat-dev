@@ -1,9 +1,9 @@
 name: Go build
 on:
   push:
-    branches: ["main", "master", "feature/noalibi-miniapp-integration", "fix/start-webhook-embedded-noalibi"]
+    branches: ["main", "master", "feature/noalibi-miniapp-integration", "fix/start-webhook-embedded-noalibi", "feature/admin-licenses-invites-access"]
   pull_request:
-    branches: ["main", "master"]
+    branches: ["main", "master", "fix/start-webhook-embedded-noalibi"]
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,8 +36,10 @@ jobs:
       - run: go mod download
       - name: Validate PostgreSQL migration (idempotent)
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/001_init.sql
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/001_init.sql
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT 1 FROM business_accounts LIMIT 0; SELECT 1 FROM chats LIMIT 0; SELECT 1 FROM messages LIMIT 0; SELECT 1 FROM message_revisions LIMIT 0;"
+          for migration in migrations/001_init.sql migrations/003_admin_licenses.sql migrations/004_license_payments.sql migrations/005_admin_managed_customer_access.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT 1 FROM business_accounts LIMIT 0; SELECT 1 FROM service_admins LIMIT 0; SELECT 1 FROM admin_invites LIMIT 0; SELECT 1 FROM invited_customers LIMIT 0; SELECT 1 FROM archive_entitlements LIMIT 0; SELECT 1 FROM license_payments LIMIT 0;"
       - run: go test ./...
       - run: go build ./cmd/server
