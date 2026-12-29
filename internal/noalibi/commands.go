@@ -169,43 +169,14 @@ if !strings.HasPrefix(text, "/") {
 			businessStatus = "Подключён ✅"
 		}
 
-		active, err := store.HasActiveAccess(ctx, userID, time.Now().UTC())
-		if err != nil {
-			log.Printf("HasActiveAccess: %v", err)
-			sendNotification(ctx, b, userID,
-				"Не удалось проверить статус доступа.")
-			return
-		}
-
-		accessStatus := "Неактивен"
-		if active {
-			accessStatus = "Активен ✅"
-		}
-
 		accountText := fmt.Sprintf(
 			"👤 <b>Личный кабинет</b>\n\n"+
 				"🆔 ID: <code>%d</code>\n"+
 				"🔌 Telegram Business: %s\n"+
-				"🔐 Доступ: %s\n",
+				"🔓 Доступ: Бесплатный ✅",
 			info.UserID,
 			businessStatus,
-			accessStatus,
 		)
-
-		if info.TrialEndsAt != nil {
-			accountText += "\n🎁 Пробный период до: " +
-				info.TrialEndsAt.Local().Format("02.01.2006 15:04")
-		}
-
-		if info.SubscriptionUntil != nil {
-			accountText += "\n💳 Подписка до: " +
-				info.SubscriptionUntil.Local().Format("02.01.2006 15:04")
-		}
-
-		if info.ReferralBonusUntil != nil {
-			accountText += "\n👥 Реферальный бонус до: " +
-				info.ReferralBonusUntil.Local().Format("02.01.2006 15:04")
-		}
 
 		sendNotification(ctx, b, userID, accountText)
 		return
