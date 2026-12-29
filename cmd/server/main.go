@@ -275,10 +275,8 @@ func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
  var user struct{ID int64 `json:"id"`};if json.Unmarshal([]byte(vals.Get("user")),&user)!=nil||user.ID<=0{http.Error(w,"invalid Telegram user",401);return false}
  if strconv.FormatInt(user.ID,10)!=a.adminID {
   var allowed bool
-  err=a.db.QueryRow(r.Context(),`SELECT
-   EXISTS(SELECT 1 FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW())
-   OR EXISTS(SELECT 1 FROM invited_customers c JOIN service_admins s ON s.telegram_user_id=c.admin_user_id AND s.is_active=TRUE AND s.license_expires_at>NOW() JOIN archive_entitlements e ON e.customer_user_id=c.telegram_user_id AND e.admin_user_id=c.admin_user_id WHERE c.telegram_user_id=$1 AND e.status='active' AND e.expires_at>NOW())`,user.ID).Scan(&allowed)
-  if err!=nil||!allowed{http.Error(w,"license or archive access required",403);return false}
+  err=a.db.QueryRow(r.Context(),`SELECT EXISTS(SELECT 1 FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW())`,user.ID).Scan(&allowed)
+  if err!=nil||!allowed{http.Error(w,"active administrator license required",403);return false}
  }
  r.Header.Set("X-Who-Chat-User-ID",strconv.FormatInt(user.ID,10))
  return true
