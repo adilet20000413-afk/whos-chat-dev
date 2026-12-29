@@ -126,6 +126,7 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   expiry:=oneYearFrom(time.Now())
   if purpose=="admin_license" {
    _,err=tx.Exec(ctx,`UPDATE service_admins SET license_expires_at=GREATEST(COALESCE(license_expires_at,NOW()),NOW())+INTERVAL '1 year',license_paid_at=NOW(),is_active=TRUE WHERE telegram_user_id=$1`,adminID)
+   if err==nil { _,err=tx.Exec(ctx,`UPDATE archive_entitlements SET expires_at=(SELECT license_expires_at FROM service_admins WHERE telegram_user_id=$1) WHERE admin_user_id=$1 AND status='active'`,adminID) }
   } else if customerID!=nil {
    _,err=tx.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,approved_by,expires_at) VALUES($1,$2,'full','active',5000,NOW(),$3,$4)`,adminID,*customerID,m.From.ID,expiry)
   } else {err=fmt.Errorf("customer ID missing")}
