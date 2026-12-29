@@ -60,3 +60,17 @@ func (ac *AccessControl) AdminIDs() []int64 {
 	copy(out, ac.adminIDs)
 	return out
 }
+
+func validWebUIToken(raw string) bool {
+	token := strings.TrimSpace(raw)
+	lower := strings.ToLower(token)
+	if len(token) < 32 {
+		return false
+	}
+	for _, placeholder := range []string{"replace", "change_me", "your_secret", "your_token"} {
+		if strings.Contains(lower, placeholder) {
+			return false
+		}
+	}
+	return true
+}
