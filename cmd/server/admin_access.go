@@ -94,7 +94,7 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   if !isRoot && adminID!=m.From.ID {a.sendTelegram(m.Chat.ID,"Бул кардар сиздин тизмеңизде жок.");return true}
   if command=="/customer_disable" {
    _,err=a.db.Exec(ctx,`UPDATE archive_entitlements SET status='revoked' WHERE customer_user_id=$1 AND admin_user_id=$2 AND status='active'`,customerID,adminID)
-   if err!=nil{a.sendTelegram(m.Chat.ID,"Уруксатты өчүрүүдө ката кетти.")}else{a.sendTelegram(m.Chat.ID,"Кардардын Mini App уруксаты өчүрүлдү.");a.sendTelegram(customerID,"WHO'S CHAT архивине кирүү уруксаты өчүрүлдү.")}
+   if err!=nil{a.sendTelegram(m.Chat.ID,"Уруксатты өчүрүүдө ката кетти.")}else{a.sendTelegram(m.Chat.ID,"Кардардын архивге кирүү уруксаты өчүрүлдү.");a.sendTelegram(customerID,"WHO'S CHAT архивине кирүү уруксаты өчүрүлдү.")}
    return true
   }
   var licenseExpiry time.Time
@@ -104,7 +104,7 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   if err!=nil {
    _,err=a.db.Exec(ctx,`UPDATE archive_entitlements SET status='active',expires_at=$3,approved_at=NOW(),approved_by=$4 WHERE admin_user_id=$1 AND customer_user_id=$2`,adminID,customerID,licenseExpiry,m.From.ID)
   }
-  if err!=nil{a.sendTelegram(m.Chat.ID,"Кардарга уруксат берүүдө ката кетти.")}else{a.sendTelegram(m.Chat.ID,"Кардардын Mini App уруксаты активдешти.");a.sendTelegram(customerID,"WHO'S CHAT Mini App'ка кирүү уруксатыңыз активдүү болду.")}
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Кардарга уруксат берүүдө ката кетти.")}else{a.sendTelegram(m.Chat.ID,"Кардардын Mini App уруксаты активдешти.");a.sendTelegram(customerID,"WHO'S CHAT кызматына кирүү уруксатыңыз активдүү болду.")}
   return true
  case "/pay":
   a.sendTelegram(m.Chat.ID,"Сиздин Mini App уруксатыңызды администратор башкарат. Администратордон кирүү уруксатын активдештирүүнү сураныңыз.");return true
@@ -170,8 +170,8 @@ func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
  _,err=tx.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,expires_at) VALUES($1,$2,$3,'active',0,NOW(),$4) ON CONFLICT(admin_user_id,customer_user_id) DO UPDATE SET plan=EXCLUDED.plan,status='active',expires_at=EXCLUDED.expires_at,approved_at=NOW()`,adminID,m.From.ID,plan,*entitlementExpiry)
  if err!=nil{a.sendTelegram(m.Chat.ID,"Кардар уруксатын берүүдө ката кетти.");return}
  if err=tx.Commit(ctx);err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
- if miniURL:=strings.TrimSpace(os.Getenv("MINI_APP_URL"));strings.HasPrefix(miniURL,"https://"){if err:=setPersonalMiniAppMenu(a.token,miniURL,m.From.ID);err!=nil{log.Printf("set customer Mini App menu: %v",err)}}
- a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Тарифтик уруксатыңыз активдүү. Mini App'ты төмөнкү менюдан ачыңыз.")
+ 
+ a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Тарифтик уруксатыңыз активдүү. Кызматты ушул Telegram бот аркылуу колдоно бериңиз.")
  a.sendTelegram(adminID,fmt.Sprintf("Жаңы кардар чакыруу шилтемеңиз аркылуу катталды: %d. Тариф: %s.",m.From.ID,plan))
 }
 
