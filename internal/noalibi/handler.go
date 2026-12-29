@@ -146,10 +146,6 @@ if update.CallbackQuery != nil {
 		); err != nil {
 			log.Printf("failed to upsert business subscriber %d: %v", bc.User.ID, err)
 			subscriberSaved = false
-		} else if !isAdmin {
-			if err := store.EnsureTrial(ctx, bc.User.ID, time.Now().UTC()); err != nil {
-				log.Printf("failed to start trial for user %d: %v", bc.User.ID, err)
-			}
 		}
 			// Уведомление об успешном подключении NO ALIBI.
 		if bc.IsEnabled && businessSaved && subscriberSaved && bc.UserChatID > 0 {
@@ -162,16 +158,6 @@ if update.CallbackQuery != nil {
 					"🛡️ NO ALIBI будет отслеживать изменения и удаления сообщений, а также сохранять доступные исчезающие медиа при соблюдении условий работы бота.\n\n"+
 					"Спасибо, что выбрали NO ALIBI!",
 			)
-		}
-
-		// Реферал бонусу Business аккаунт ийгиликтүү туташканда гана берилет.
-		if bc.IsEnabled && businessSaved && subscriberSaved {
-			granted, err := store.CompleteReferral(ctx, bc.User.ID)
-			if err != nil {
-				log.Printf("failed to complete referral for user %d: %v", bc.User.ID, err)
-			} else if granted {
-				log.Printf("referral bonus granted to inviter after user %d connected", bc.User.ID)
-			}
 		}
 
 		return
