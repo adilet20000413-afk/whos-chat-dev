@@ -68,28 +68,29 @@ async function loadAdminPanel(){
  try{
   const data=await api("/api/admin/overview");$("adminNav").classList.remove("hidden");host.replaceChildren();
   if(data.role==="root"){
-   const summary=sectionTitle("Администраторы","Всего: "+data.admin_count+" · Ожидают оплаты: "+data.pending_payments);
-   summary.append(node("p","admin-muted","Новых администраторов вы добавляете через Telegram-бота командой /admin_add TELEGRAM_ID."));host.append(summary);
-   const list=sectionTitle("Список админов","");
-   if(!data.admins.length)list.append(node("div","empty","Администраторов пока нет."));
-   data.admins.forEach(a=>{const item=node("div","admin-row");const info=node("div","admin-row-info");info.append(node("strong","",a.first_name||("ID "+a.telegram_user_id)),node("small","", "ID "+a.telegram_user_id+" · клиентов: "+a.customers+" · лицензия до "+new Date(a.license_expires_at).toLocaleDateString()));const remove=node("button","danger","Отключить");remove.onclick=async()=>{if(!confirm("Отключить этого администратора?"))return;try{await adminPost("/api/admin/admins?telegram_user_id="+a.telegram_user_id,null,"DELETE");await loadAdminPanel()}catch(e){alert(e.message)}};item.append(info,remove);list.append(item)});
+   const summary=sectionTitle("Администраторы","Всего: "+data.admin_count);
+   summary.append(node("p","admin-muted","Добавляйте администраторов вручную. Лицензия каждого админа — 5 000 сом за год (оплата вне бота)."));
+   const form=sectionTitle("Добавить администратора","Укажите Telegram ID, лимит приглашений и срок архива для каждого приглашённого клиента.");
+   const id=node("input","admin-input");id.type="number";id.placeholder="Telegram ID";id.min="1";
+   const limit=node("select","admin-input");for(let n=1;n<=10;n++)limit.append(new Option(n+" кардар",String(n)));
+   const months=node("select","admin-input");months.append(new Option("1 ай","1"),new Option("2 ай","2"),new Option("3 ай","3"));
+   const add=node("button","primary","➕ Админди кошуу");
+   add.onclick=async()=>{try{const result=await adminPost("/api/admin/admins",{telegram_user_id:Number(id.value),customer_limit:Number(limit.value),months:Number(months.value)});if(result.invite_link)alert("Админ кошулду. Жеке шилтеме:\\n"+result.invite_link);else alert("Админ кошулду.");await loadAdminPanel()}catch(e){alert(e.message)}};
+   form.append(id,limit,months,add);host.append(summary,form);
+   const list=sectionTitle("Админдердин тизмеси","");
+   if(!data.admins.length)list.append(node("div","empty","Администраторлор азырынча жок."));
+   data.admins.forEach(a=>{const item=node("div","admin-row");const info=node("div","admin-row-info");info.append(node("strong","",a.first_name||("ID "+a.telegram_user_id)),node("small","", "ID "+a.telegram_user_id+" · кардарлар: "+a.customers+"/"+a.customer_limit+" · лицензия: "+(a.license_expires_at?new Date(a.license_expires_at).toLocaleDateString():"жок")));if(a.invite_link){const link=node("small","admin-muted","Жеке шилтеме: "+a.invite_link+"\\nКардарга жөнөтөрдөн мурун төмөнкү нускаманы бериңиз: @WhosChatBot ботун Telegram Business аккаунтуна кошуп, билдирүүлөрдү окууга уруксат берсин.");const copy=node("button","secondary","Шилтемени көчүрүү");copy.onclick=()=>navigator.clipboard?.writeText(a.invite_link);info.append(link,copy)}const remove=node("button","danger","Өчүрүү");remove.onclick=async()=>{if(!confirm("Бул администраторду өчүрөсүзбү?"))return;try{await adminPost("/api/admin/admins?telegram_user_id="+a.telegram_user_id,null,"DELETE");await loadAdminPanel()}catch(e){alert(e.message)}};item.append(info,remove);list.append(item)});
    host.append(list);
   }else{
-   const summary=sectionTitle("Мои клиенты","Зарегистрированы по вашей персональной ссылке: "+data.customer_count);
-   summary.append(node("p","admin-muted","Новая ссылка выдаётся после одобрения вашей заявки на тариф. Поделитесь ею с клиентами — бот автоматически привяжет их к вашему аккаунту."));
+   const summary=sectionTitle("Менин кардарларым","Жеке чакыруу шилтемеңиз аркылуу катталгандар: "+data.customer_count);
+   summary.append(node("p","admin-muted","Бул шилтемени жеке чатынын архивин көрүүгө уруксат берген адамга жөнөтүңүз. Ал @WhosChatBot ботун өзүнүн Telegram Business аккаунтуна кошуп, керектүү уруксаттарды бериши керек."));
+   if(data.invite_link){const link=node("div","admin-row-info","Жеке чакыруу шилтемеси: "+data.invite_link);const copy=node("button","primary","Шилтемени көчүрүү");copy.onclick=()=>navigator.clipboard?.writeText(data.invite_link);summary.append(link,copy)}
    host.append(summary);
-   const request=sectionTitle("Заказать места для клиентов","Тариф действует 1 месяц. Оплата проверяется главным администратором.");
-   const plan=node("select","admin-input");plan.append(new Option("Только личные чаты — 1 000 сом / человек","private"),new Option("Чаты + каналы + группы — 2 000 сом / человек","full"));
-   const count=node("input","admin-input");count.type="number";count.min="1";count.value="1";
-   const price=node("strong","admin-price","Итого: 1 000 сом / месяц");
-   const updatePrice=()=>{const n=Math.max(1,Number(count.value)||1);price.textContent="Итого: "+(n*(plan.value==="full"?2000:1000)).toLocaleString("ru-RU")+" сом / месяц"};plan.onchange=updatePrice;count.oninput=updatePrice;
-   const send=node("button","primary","Отправить заявку");send.onclick=async()=>{try{const result=await adminPost("/api/admin/customer-request",{plan:plan.value,count:Number(count.value)});alert("Заявка №"+result.payment_id+" отправлена. Сумма: "+result.amount_som+" сом. После проверки главный администратор пришлёт вам персональную ссылку.");await loadAdminPanel()}catch(e){alert(e.message)}};
-   request.append(plan,count,price,send);host.append(request);
-   const customers=sectionTitle("Мои клиенты","");
-   if(!data.customers.length)customers.append(node("div","empty","Пока нет зарегистрированных клиентов."));
-   data.customers.forEach(c=>{const row=node("div","admin-row");row.append(node("div","admin-row-info", (c.first_name||"Клиент")+" · ID "+c.telegram_user_id),node("small","", (c.plan==="full"?"Чаты + каналы + группы":"Личные чаты")+" · "+(c.status||"ожидает")));customers.append(row)});
+   const customers=sectionTitle("Менин кардарларым","");
+   if(!data.customers.length)customers.append(node("div","empty","Катталган кардар азырынча жок."));
+   data.customers.forEach(c=>{const row=node("div","admin-row");row.append(node("div","admin-row-info",(c.first_name||"Кардар")+" · ID "+c.telegram_user_id),node("small","", (c.plan==="full"?"Толук архив":"Жеке чаттар")+" · "+(c.status||"күтүүдө")+" · "+(c.expires_at?new Date(c.expires_at).toLocaleDateString():"")));customers.append(row)});
    host.append(customers);
-   if(!data.license_active)host.prepend(node("div","empty","Лицензия не активна. Отправьте боту /license и оплатите 5 000 сом за год."));
+   if(!data.license_active)host.prepend(node("div","empty","Администратордук лицензиянын мөөнөтү бүткөн. Негизги администраторго кайрылыңыз."));
   }
  }catch(e){host.replaceChildren(node("div","empty",e.message))}
 }
