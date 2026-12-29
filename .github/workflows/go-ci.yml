@@ -20,6 +20,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Tidy modules
+        run: go mod tidy
       - name: Download dependencies
         run: go mod download
       - name: Test
