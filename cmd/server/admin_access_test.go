@@ -27,7 +27,7 @@ func TestCustomerTariffAmount(t *testing.T) {
  for _,tt:=range tests {got,err:=customerTariffAmount(tt.plan,tt.count);if err!=nil{t.Fatalf("%s/%d: %v",tt.plan,tt.count,err)};if got!=tt.want{t.Fatalf("%s/%d = %d, want %d",tt.plan,tt.count,got,tt.want)}}
 }
 func TestCustomerTariffAmountRejectsInvalidInput(t *testing.T) {
- for _,tt:=range []struct{plan string;count int}{{"private",0},{"full",9223372036854776},{"other",1}} {
+ for _,tt:=range []struct{plan string;count int64}{{"private",0},{"full",9223372036854776},{"other",1}} {
   if _,err:=customerTariffAmount(tt.plan,tt.count);err==nil{t.Fatalf("expected error for %s/%d",tt.plan,tt.count)}
  }
 }
