@@ -84,10 +84,18 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   if err!=nil {a.sendTelegram(m.Chat.ID,"Кардарга уруксат берүүдө ката кетти.")} else {a.sendTelegram(m.Chat.ID,"Кардардын архивге кирүү уруксаты активдешти.");a.sendTelegram(customerID,"WHO'S CHAT кызматына кирүү уруксатыңыз активдүү болду.")}
   return true
  case "/start":
-  if len(fields)>1 {a.activateInvite(ctx,m,fields[1]);return true}
+  if len(fields)>1 && isAdminInviteToken(fields[1]) {a.activateInvite(ctx,m,fields[1]);return true}
   return false
  }
  return false
+}
+
+func isAdminInviteToken(token string) bool {
+	if len(token) != 36 { return false }
+	for _, r := range token {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) { return false }
+	}
+	return true
 }
 
 func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
@@ -107,7 +115,10 @@ func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
  _,err=tx.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,expires_at) VALUES($1,$2,$3,'active',0,NOW(),NOW()+make_interval(months => $4)) ON CONFLICT(admin_user_id,customer_user_id) DO UPDATE SET plan=EXCLUDED.plan,status='active',expires_at=EXCLUDED.expires_at,approved_at=NOW()`,adminID,m.From.ID,plan,months)
  if err!=nil {a.sendTelegram(m.Chat.ID,"Кардар уруксатын берүүдө ката кетти.");return}
  if err=tx.Commit(ctx);err!=nil {a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
- a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Эми @WhosChatBot ботун Telegram Business аккаунтуңузга кошуп, билдирүүлөрдү окууга керектүү уруксаттарды бериңиз.")
+ if miniURL:=strings.TrimSpace(os.Getenv("MINI_APP_URL")); strings.HasPrefix(miniURL,"https://") {
+   if err:=setPersonalMiniAppMenu(a.token,miniURL,m.From.ID); err!=nil { log.Printf("set customer Mini App menu: %v",err) }
+  }
+  a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Эми @WhosChatBot ботун Telegram Business аккаунтуңузга кошуп, билдирүүлөрдү окууга керектүү уруксаттарды бериңиз.")
  a.sendTelegram(adminID,fmt.Sprintf("Жаңы кардар катталды: %d. Архив мөөнөтү: %d ай.",m.From.ID,months))
 }
 
