@@ -190,7 +190,7 @@ func (a *App) media(w http.ResponseWriter,r *http.Request){
  var archivedMime string
  err=a.db.QueryRow(r.Context(),`SELECT t.media_bytes,t.mime_type
  FROM ttl_media_events t
- JOIN chats c ON c.telegram_chat_id=t.chat_id
+ JOIN chats c ON c.telegram_chat_id=t.chat_id AND c.account_id=t.account_id
  JOIN messages m ON m.chat_id=c.id AND m.telegram_message_id=t.telegram_message_id
  JOIN business_accounts a ON a.id=t.account_id
  WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE
