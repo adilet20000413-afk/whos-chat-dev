@@ -128,3 +128,5 @@ func (a *App) botUsername(ctx context.Context)(string,error){
  if err=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return "",err};if !result.OK||result.Result.Username==""{return "",fmt.Errorf("getMe did not return bot username")}
  return result.Result.Username,nil
 }
+
+func oneYearFrom(t time.Time) time.Time { return t.AddDate(1,0,0) }
