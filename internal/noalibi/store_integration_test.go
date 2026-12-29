@@ -53,6 +53,28 @@ func TestPostgresStoreSchemaTrialAndLockedArchiveLifecycle(t *testing.T) {
 		t.Fatalf("trial renewed or has wrong duration: started=%s ends=%s", trialStarted, trialEnds)
 	}
 
+	const invitedID int64 = 991234572
+	if err := store.UpsertSubscriber(ctx, invitedID, "friend", "Invited Friend", false, invitedID); err != nil {
+		t.Fatalf("insert referred subscriber: %v", err)
+	}
+	if registered, err := store.RegisterReferral(ctx, ownerID, invitedID); err != nil || !registered {
+		t.Fatalf("register referral: registered=%t err=%v", registered, err)
+	}
+	if inviterID, granted, err := store.CompleteReferral(ctx, invitedID); err != nil || !granted || inviterID != ownerID {
+		t.Fatalf("complete referral: inviter=%d granted=%t err=%v", inviterID, granted, err)
+	}
+	if _, granted, err := store.CompleteReferral(ctx, invitedID); err != nil || granted {
+		t.Fatalf("referral bonus was granted more than once: granted=%t err=%v", granted, err)
+	}
+	subscriptionUntil, err := store.GrantSubscriberSubscription(ctx, invitedID, 7)
+	if err != nil {
+		t.Fatalf("grant 7-day subscription: %v", err)
+	}
+	remaining := time.Until(subscriptionUntil)
+	if remaining < 6*24*time.Hour || remaining > 7*24*time.Hour+time.Minute {
+		t.Fatalf("7-day subscription has unexpected remaining time: %s", remaining)
+	}
+
 	if err := store.UpsertBusinessAccount(ctx, "ci-business-connection", ownerID, "owner", "Archive Owner", ownerID, true, now); err != nil {
 		t.Fatalf("insert business connection: %v", err)
 	}
