@@ -68,3 +68,20 @@ func TestValidTelegramInitDataSignatureRejectsMissingHash(t *testing.T) {
 		t.Fatal("initData without a hash must be rejected")
 	}
 }
+
+func TestValidWebhookSecretRejectsWeakAndPlaceholderValues(t *testing.T) {
+	for _, secret := range []string{
+		"",
+		"short",
+		"replace_with_random_webhook_secret_123456789",
+		"change_me_webhook_secret_12345678901234567890",
+		"your_token_123456789012345678901234567890",
+	} {
+		if validWebhookSecret(secret) {
+			t.Errorf("weak or placeholder webhook secret accepted: %q", secret)
+		}
+	}
+	if !validWebhookSecret("4b9a0bc3b73f49d0a56bc198e7cb7aaf431ec264a9847db1") {
+		t.Fatal("random 48-character webhook secret rejected")
+	}
+}
