@@ -49,7 +49,7 @@ if update.CallbackQuery != nil {
 	case "payment_info":
 		_, _ = b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
 			CallbackQueryID: callback.ID,
-			Text:            "Оплата через банки скоро будет доступна.",
+			Text:            "NO ALIBI полностью бесплатный. Оплата не требуется.",
 			ShowAlert:       true,
 		})
 
@@ -209,25 +209,6 @@ if update.CallbackQuery != nil {
 			log.Printf("failed to save edited message: %v", err)
 		}
 
-		
-		// Без подписки показываем автора и чат, но скрываем содержимое.
-		if !hasActiveConnectionAccess(ctx, store, access, edited.BusinessConnectionID) {
-			notifyRecipientsByConnectionWithKeyboard(
-				ctx,
-				b,
-				store,
-				edited.BusinessConnectionID,
-				fmt.Sprintf(
-    "✏️ Сообщение изменено.\n\n"+
-        "Автор: %s\n\n"+
-        "<tg-emoji emoji-id=\"5445353829304387411\">💳</tg-emoji> Для просмотра содержимого оформите подписку.\n\n"+
-        "<tg-emoji emoji-id=\"5449800250032143374\">🎁</tg-emoji> Пригласите друга и получите 2 дня бесплатного доступа!",
-    escapeHTML(userName),
-),
-)
-return
-		}
-
 
 		
 originalText := ""
@@ -285,8 +266,6 @@ return
 		now := time.Now().UTC()
 		recipientIDs := recipientIDsByConnection(ctx, store, bizConnID)
 
-		hasAccess := hasActiveConnectionAccess(ctx, store, access, bizConnID)
-
 		for _, messageID := range deleted.MessageIDs {
 			original, exists, err := store.MarkDeleted(ctx, bizConnID, chatID, messageID, now)
 			if err != nil {
@@ -308,44 +287,6 @@ if original.IsOwner {
     )
     continue
 }
-
-
-			// Без подписки показываем только автора и чат.
-			if !hasAccess {
-				notification := fmt.Sprintf(
-    "🗑 Сообщение удалено.\n\n"+
-        "Автор: %s\n\n"+
-        "<tg-emoji emoji-id=\"5445353829304387411\">💳</tg-emoji> Для просмотра содержимого оформите подписку.\n\n"+
-        "<tg-emoji emoji-id=\"5449800250032143374\">🎁</tg-emoji> Пригласите друга и получите 2 дня бесплатного доступа!",
-    escapeHTML(storedSender(original)),
-)
-
-				keyboard := &models.InlineKeyboardMarkup{
-					InlineKeyboard: [][]models.InlineKeyboardButton{
-						{
-							{
-								Text:         "💳 Оплатить через банки",
-								CallbackData: "payment_info",
-							},
-						},
-						{
-							{
-								Text:         "👥 Пригласить друга",
-								CallbackData: "referral",
-							},
-						},
-					},
-				}
-
-				notifyUserIDsWithKeyboard(
-					ctx,
-					b,
-					recipientIDs,
-					notification,
-					keyboard,
-				)
-				continue
-			}
 
 			// Уведомление с текстом для активной подписки.
 			if original.Text != "" || original.Caption != "" {
@@ -594,27 +535,6 @@ func maybeBackupMediaOnReply(
 			exists = true
 		}
 	}
-
-	// Без подписки сохраняем медиа, но не отправляем содержимое.
-if !hasActiveConnectionAccess(ctx, store, access, msg.BusinessConnectionID) {
-	notifyRecipientsByConnectionWithKeyboard(
-		ctx,
-		b,
-		store,
-		msg.BusinessConnectionID,
-		fmt.Sprintf(
-    "Получено исчезающее %s.\n\n"+
-        "Автор: %s\n\n"+
-        "Тип: %s\n\n"+
-        "<tg-emoji emoji-id=\"5445353829304387411\">💳</tg-emoji> Для просмотра содержимого оформите подписку.\n\n"+
-        "<tg-emoji emoji-id=\"5449800250032143374\">🎁</tg-emoji> Пригласите друга и получите 2 дня бесплатного доступа!",
-    mediaTypeLabel(mediaType),
-    escapeHTML(getUserName(msg.ReplyToMessage.From)),
-    mediaTypeLabel(mediaType),
-),
-)
-return
-}
 
 	prefix := fmt.Sprintf(
 		"💾 <b>Сохранено по reply</b>\n<b>Чат:</b> %s\n<b>Тип:</b> %s",
@@ -905,41 +825,6 @@ func notifyUserIDsWithKeyboard(
 			log.Printf("failed to send notification with keyboard to %d: %v", userID, err)
 		}
 	}
-}
-
-func subscriptionKeyboard() *models.InlineKeyboardMarkup {
-	return &models.InlineKeyboardMarkup{
-		InlineKeyboard: [][]models.InlineKeyboardButton{
-			{
-				{
-					Text:         "💳 Оплатить через банки",
-					CallbackData: "payment_info",
-				},
-			},
-			{
-				{
-					Text:         "👥 Пригласить друга",
-					CallbackData: "referral",
-				},
-			},
-		},
-	}
-}
-
-func notifyRecipientsByConnectionWithKeyboard(
-	ctx context.Context,
-	b *bot.Bot,
-	store *MessageStore,
-	businessConnectionID string,
-	text string,
-) {
-	notifyUserIDsWithKeyboard(
-		ctx,
-		b,
-		recipientIDsByConnection(ctx, store, businessConnectionID),
-		text,
-		subscriptionKeyboard(),
-	)
 }
 
 func formatUserMentionHTML(user *models.User) string {
