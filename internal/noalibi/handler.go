@@ -693,38 +693,15 @@ func hasActiveConnectionAccess(
 	access *AccessControl,
 	businessConnectionID string,
 ) bool {
-	ownerID, found, err := store.BusinessOwnerID(ctx, businessConnectionID)
+	// NO ALIBI is free in the embedded WHO'S CHAT edition.
+	// A connected Business account does not need a trial, subscription, or referral bonus.
+	// Keep the connection lookup as a safety check so only registered connections are treated as active.
+	_, found, err := store.BusinessOwnerID(ctx, businessConnectionID)
 	if err != nil {
-		log.Printf("[ACCESS DEBUG] BusinessOwnerID error: %v", err)
+		log.Printf("BusinessOwnerID lookup failed: %v", err)
 		return false
 	}
-
-	isAdmin := access != nil && access.IsAdmin(ownerID)
-
-	log.Printf(
-		"[ACCESS DEBUG] connection=%s ownerID=%d found=%t isAdmin=%t",
-		businessConnectionID,
-		ownerID,
-		found,
-		isAdmin,
-	)
-
-	if !found || ownerID <= 0 {
-		return false
-	}
-
-	if isAdmin {
-		return true
-	}
-
-	active, err := store.HasActiveAccess(ctx, ownerID, time.Now().UTC())
-	if err != nil {
-		log.Printf("[ACCESS DEBUG] subscription check error: %v", err)
-		return false
-	}
-
-	log.Printf("[ACCESS DEBUG] ownerID=%d active=%t", ownerID, active)
-	return active
+	return found
 }
 
 
