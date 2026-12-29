@@ -69,6 +69,7 @@ async function loadAdminPanel(){
   const data=await api("/api/admin/overview");$("adminNav").classList.remove("hidden");host.replaceChildren();
   if(data.role==="root"){
    const ownerBox=sectionTitle("👑 Мои клиенты","Приглашайте клиентов напрямую. Лимита по количеству нет. Клиент должен сам согласиться на архив и подключить @WhosChatBot к Telegram Business.");
+   ownerBox.id="ownerInviteSection";
    const ownerMonths=node("select","admin-input");ownerMonths.append(new Option("1 месяц","1"),new Option("2 месяца","2"),new Option("3 месяца","3"));ownerMonths.value="3";
    const ownerLink=node("div","admin-row-info",data.owner_invite_link?"Ваша ссылка: "+data.owner_invite_link:"Личная ссылка ещё не создана.");
    const ownerCopy=node("button","secondary","Копировать ссылку");ownerCopy.disabled=!data.owner_invite_link;
@@ -92,6 +93,10 @@ async function loadAdminPanel(){
    if(!data.admins.length)list.append(node("div","empty","Администраторлор азырынча жок."));
    data.admins.forEach(a=>{const item=node("div","admin-row");const info=node("div","admin-row-info");info.append(node("strong","",a.first_name||("ID "+a.telegram_user_id)),node("small","", "ID "+a.telegram_user_id+" · кардарлар: "+a.customers+"/"+a.customer_limit+" · лицензия: "+(a.license_expires_at?new Date(a.license_expires_at).toLocaleDateString():"жок")));if(a.invite_link){const link=node("small","admin-muted","Жеке шилтеме: "+a.invite_link+"\\nКардарга жөнөтөрдөн мурун төмөнкү нускаманы бериңиз: @WhosChatBot ботун Telegram Business аккаунтуна кошуп, билдирүүлөрдү окууга уруксат берсин.");const copy=node("button","secondary","Шилтемени көчүрүү");copy.onclick=()=>navigator.clipboard?.writeText(a.invite_link);info.append(link,copy)}const remove=node("button","danger","Өчүрүү");remove.onclick=async()=>{if(!confirm("Бул администраторду өчүрөсүзбү?"))return;try{await adminPost("/api/admin/admins?telegram_user_id="+a.telegram_user_id,null,"DELETE");await loadAdminPanel()}catch(e){alert(e.message)}};item.append(info,remove);list.append(item)});
    host.append(list);
+   const ownerDock=node("button","owner-client-add","👥 Клиент кошуу");
+   ownerDock.type="button";
+   ownerDock.onclick=()=>ownerBox.scrollIntoView({behavior:"smooth",block:"start"});
+   host.append(ownerDock);
   }else{
    const summary=sectionTitle("Менин кардарларым","Жеке чакыруу шилтемеңиз аркылуу катталгандар: "+data.customer_count);
    summary.append(node("p","admin-muted","Бул шилтемени жеке чатынын архивин көрүүгө уруксат берген адамга жөнөтүңүз. Ал @WhosChatBot ботун өзүнүн Telegram Business аккаунтуна кошуп, керектүү уруксаттарды бериши керек."));
