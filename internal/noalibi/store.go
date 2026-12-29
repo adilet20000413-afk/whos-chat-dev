@@ -2211,15 +2211,15 @@ func (ms *MessageStore) GetReferralStats(
 
 // NoAlibiSubscriberSummary is the minimal account information shown to the service owner.
 type NoAlibiSubscriberSummary struct {
-	UserID int64
-	Username string
-	FullName string
-	CreatedAt time.Time
-	LastSeenAt time.Time
-	TrialEndsAt *time.Time
-	SubscriptionUntil *time.Time
-	ReferralBonusUntil *time.Time
-	BusinessConnected bool
+	UserID int64 `json:"user_id"`
+	Username string `json:"username"`
+	FullName string `json:"full_name"`
+	CreatedAt time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	TrialEndsAt *time.Time `json:"trial_ends_at"`
+	SubscriptionUntil *time.Time `json:"subscription_until"`
+	ReferralBonusUntil *time.Time `json:"referral_bonus_until"`
+	BusinessConnected bool `json:"business_connected"`
 }
 
 func (ms *MessageStore) ListSubscribersForAdmin(ctx context.Context, search string) ([]NoAlibiSubscriberSummary, error) {
