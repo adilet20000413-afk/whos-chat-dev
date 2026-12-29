@@ -1,0 +1,150 @@
+package noalibi
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestPostgresStoreSchemaTrialAndLockedArchiveLifecycle(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL is not set; PostgreSQL integration test skipped")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	schema := fmt.Sprintf("noalibi_ci_%d", time.Now().UnixNano())
+	store, err := NewMessageStore(ctx, dsn, schema)
+	if err != nil {
+		t.Fatalf("create first store schema: %v", err)
+	}
+	defer func() {
+		_, _ = store.db.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+		store.Close()
+	}()
+
+	// Startup must be idempotent: a second instance can initialize the same schema.
+	second, err := NewMessageStore(ctx, dsn, schema)
+	if err != nil {
+		t.Fatalf("reinitialize store schema: %v", err)
+	}
+	second.Close()
+
+	const ownerID int64 = 991234567
+	if err := store.UpsertSubscriber(ctx, ownerID, "owner", "Archive Owner", false, ownerID); err != nil {
+		t.Fatalf("insert subscriber: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := store.EnsureTrial(ctx, ownerID, now); err != nil {
+		t.Fatalf("start first trial: %v", err)
+	}
+	if err := store.EnsureTrial(ctx, ownerID, now.Add(24*time.Hour)); err != nil {
+		t.Fatalf("reconnect trial: %v", err)
+	}
+	var trialStarted, trialEnds time.Time
+	if err := store.db.QueryRow(ctx, "SELECT trial_started_at, trial_ends_at FROM bot_subscribers WHERE user_id=$1", ownerID).Scan(&trialStarted, &trialEnds); err != nil {
+		t.Fatalf("read trial timestamps: %v", err)
+	}
+	if !trialStarted.Equal(now) || !trialEnds.Equal(now.Add(48*time.Hour)) {
+		t.Fatalf("trial renewed or has wrong duration: started=%s ends=%s", trialStarted, trialEnds)
+	}
+
+	if err := store.UpsertBusinessAccount(ctx, "ci-business-connection", ownerID, "owner", "Archive Owner", ownerID, true, now); err != nil {
+		t.Fatalf("insert business connection: %v", err)
+	}
+	base := MessageSnapshot{
+		BusinessConnectionID: "ci-business-connection",
+		ChatID: 991234568,
+		ChatTitle: "Integration chat",
+		MessageID: 991234569,
+		FromUserID: 991234570,
+		FromUsername: "partner",
+		FromName: "Partner",
+		Text: "before edit",
+		EventTime: now,
+	}
+	if err := store.SaveMessage(ctx, base, "created"); err != nil {
+		t.Fatalf("save original message: %v", err)
+	}
+	if err := store.RecordEditBeforeSnapshot(ctx, base.BusinessConnectionID, base.ChatID, base.MessageID, true); err != nil {
+		t.Fatalf("save pre-edit snapshot: %v", err)
+	}
+	edited := base
+	edited.Text = "after edit"
+	edited.EventTime = now.Add(time.Minute)
+	if err := store.SaveMessage(ctx, edited, "edited"); err != nil {
+		t.Fatalf("save edited message: %v", err)
+	}
+	if err := store.MarkLatestArchiveEventLocked(ctx, edited.BusinessConnectionID, edited.ChatID, edited.MessageID, "edited"); err != nil {
+		t.Fatalf("mark edited event locked: %v", err)
+	}
+	if err := store.RecordReplyBackupEvent(ctx, edited.BusinessConnectionID, edited.ChatID, edited.MessageID, true); err != nil {
+		t.Fatalf("record locked reply backup: %v", err)
+	}
+
+	changes, err := store.ListArchivedChangesForSubscriber(ctx, ownerID, 50)
+	if err != nil {
+		t.Fatalf("list locked events: %v", err)
+	}
+	if len(changes) != 3 {
+		t.Fatalf("locked event count = %d, want 3", len(changes))
+	}
+	gotTypes := map[string]bool{}
+	gotTexts := map[string]bool{}
+	ids := make([]int64, 0, len(changes))
+	for _, change := range changes {
+		gotTypes[change.EventType] = true
+		gotTexts[change.Text] = true
+		ids = append(ids, change.EventID)
+	}
+	for _, eventType := range []string{"edited_before", "edited", "reply_backup"} {
+		if !gotTypes[eventType] {
+			t.Errorf("locked event type %q not returned", eventType)
+		}
+	}
+	if !gotTexts["before edit"] || !gotTexts["after edit"] {
+		t.Errorf("both original and edited text must be retained; got %#v", gotTexts)
+	}
+	if err := store.MarkArchivedEventsDelivered(ctx, ids); err != nil {
+		t.Fatalf("mark locked events delivered: %v", err)
+	}
+	changes, err = store.ListArchivedChangesForSubscriber(ctx, ownerID, 50)
+	if err != nil {
+		t.Fatalf("list after delivery: %v", err)
+	}
+	if len(changes) != 0 {
+		t.Fatalf("delivered events were returned again: %d", len(changes))
+	}
+
+	if err := store.SaveMessage(ctx, MessageSnapshot{
+		BusinessConnectionID: "ci-business-connection",
+		ChatID: 991234568,
+		ChatTitle: "Integration chat",
+		MessageID: 991234571,
+		FromUserID: ownerID,
+		Text: "media retention sample",
+		MediaType: "photo",
+		MediaFileID: "ci-file-id",
+		MediaBytes: []byte("fake-image-data"),
+		EventTime: time.Now().UTC(),
+	}, "created"); err != nil {
+		t.Fatalf("save media retention sample: %v", err)
+	}
+	counts, err := store.PurgeExpiredArchiveData(ctx, time.Now().UTC().Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("run rolling retention cleanup: %v", err)
+	}
+	if counts.Messages == 0 || counts.Events == 0 || counts.Media == 0 {
+		t.Fatalf("retention did not clean every archive layer: %+v", counts)
+	}
+}
+
+func TestGrantSubscriberSubscriptionAcceptsOnlyPublishedDurations(t *testing.T) {
+	if _, err := validSubscriptionDays(7); err != nil {
+		t.Fatal(err)
+	}
+}
