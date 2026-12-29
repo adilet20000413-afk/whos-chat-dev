@@ -144,7 +144,14 @@ func TestPostgresStoreSchemaTrialAndLockedArchiveLifecycle(t *testing.T) {
 }
 
 func TestGrantSubscriberSubscriptionAcceptsOnlyPublishedDurations(t *testing.T) {
-	if _, err := validSubscriptionDays(7); err != nil {
-		t.Fatal(err)
+	for _, days := range []int{7, 14, 21, 30} {
+		if err := validSubscriptionDays(days); err != nil {
+			t.Errorf("published subscription duration %d was rejected: %v", days, err)
+		}
+	}
+	for _, days := range []int{0, 1, 6, 8, 28, 31, -7} {
+		if err := validSubscriptionDays(days); err == nil {
+			t.Errorf("unpublished subscription duration %d was accepted", days)
+		}
 	}
 }
