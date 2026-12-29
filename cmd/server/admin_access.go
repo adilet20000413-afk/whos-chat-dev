@@ -35,7 +35,8 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   if _,err:=fmt.Sscan(fields[1],&id);err!=nil||id<=0 {a.sendTelegram(m.Chat.ID,"Telegram ID туура эмес.");return true}
   _,err:=a.db.Exec(ctx,`INSERT INTO service_admins(telegram_user_id,is_active) VALUES($1,TRUE) ON CONFLICT(telegram_user_id) DO UPDATE SET is_active=TRUE`,id)
   if err!=nil {a.sendTelegram(m.Chat.ID,"Администраторду кошууда ката кетти.");return true}
-  a.sendTelegram(m.Chat.ID,fmt.Sprintf("Администратор кошулду: %d. Лицензия алуу үчүн ал /license буйругун жөнөтсүн.",id));a.sendTelegram(id,"Сиз WHO'S CHAT администратору болуп кошулдуңуз. 5 000 сомдук бир жылдык лицензия үчүн /license жазыңыз.");return true
+  a.sendTelegram(m.Chat.ID,fmt.Sprintf("Администратор кошулду: %d. Лицензия алуу үчүн ал /license буйругун жөнөтсүн.",id));if miniURL:=os.Getenv("MINI_APP_URL"); strings.HasPrefix(miniURL,"https://") { if err:=setPersonalMiniAppMenu(a.token,miniURL,id); err!=nil { log.Printf("set admin Mini App menu: %v",err) } }
+  a.sendTelegram(id,"Сиз WHO'S CHAT администратору болуп кошулдуңуз. 5 000 сомдук бир жылдык лицензия үчүн /license жазыңыз.");return true
  case "/admin_remove":
   if !isRoot {a.sendTelegram(m.Chat.ID,"Бул буйрук негизги администратор үчүн.");return true}
   if len(fields)!=2 {a.sendTelegram(m.Chat.ID,"Колдонуу: /admin_remove TELEGRAM_ID");return true}
@@ -67,6 +68,15 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   err=a.db.QueryRow(ctx,`INSERT INTO license_payments(payer_user_id,admin_user_id,amount_som,purpose) VALUES($1,$1,5000,'admin_license') RETURNING id`,m.From.ID).Scan(&id)
   if err!=nil{a.sendTelegram(m.Chat.ID,"Ачык төлөм өтүнүчүңүз бар же базага ката кетти.");return true}
   a.sendTelegram(m.Chat.ID,fmt.Sprintf("Лицензия төлөмү №%d түзүлдү. Баасы: 5 000 сом, мөөнөтү: 1 жыл. MBANK аркылуу төлөп, чек маалыматын негизги администраторго жөнөтүңүз. Төлөм кол менен ырасталат.",id));a.sendTelegram(m.Chat.ID,"Төлөмдү текшерүү үчүн негизги администраторго чек/квитанцияны жибериңиз.");return true
+ case "/customers":
+  var rows pgx.Rows
+  var err error
+  if isRoot { rows,err=a.db.Query(ctx,`SELECT telegram_user_id,username,first_name,created_at FROM invited_customers ORDER BY created_at DESC LIMIT 100`) } else { rows,err=a.db.Query(ctx,`SELECT telegram_user_id,username,first_name,created_at FROM invited_customers WHERE admin_user_id=$1 ORDER BY created_at DESC LIMIT 100`,m.From.ID) }
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Кардарларды алуу мүмкүн болгон жок.");return true}
+  defer rows.Close();var lines []string
+  for rows.Next(){var id int64;var username,first string;var created time.Time;if rows.Scan(&id,&username,&first,&created)==nil{lines=append(lines,fmt.Sprintf("%d | %s %s | %s",id,first,username,created.Format("2006-01-02")))}}
+  if len(lines)==0{lines=append(lines,"Кардар жок.")}
+  a.sendTelegram(m.Chat.ID,strings.Join(lines,"\\n"));return true
  case "/invite":
   var active bool
   err:=a.db.QueryRow(ctx,`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,m.From.ID).Scan(&active)
@@ -126,6 +136,17 @@ func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
  if err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
  if err=tx.Commit(ctx);err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
  a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Архивге кирүү үчүн /pay аркылуу 5 000 сомдук бир жылдык уруксатка төлөм өтүнүчүн түзүңүз.")
+}
+
+func setPersonalMiniAppMenu(token,miniURL string,userID int64) error {
+ payload:=map[string]any{"chat_id":userID,"menu_button":map[string]any{"type":"web_app","text":"Архив","web_app":map[string]string{"url":miniURL}}}
+ body,err:=json.Marshal(payload);if err!=nil{return err}
+ req,err:=http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+token+"/setChatMenuButton",strings.NewReader(string(body)));if err!=nil{return err}
+ req.Header.Set("Content-Type","application/json")
+ resp,err:=(&http.Client{Timeout:8*time.Second}).Do(req);if err!=nil{return err};defer resp.Body.Close()
+ var result struct{OK bool `json:"ok"`;Description string `json:"description"`}
+ if err=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return err};if !result.OK{return fmt.Errorf("Telegram setChatMenuButton: %s",result.Description)}
+ return nil
 }
 
 func (a *App) botUsername(ctx context.Context)(string,error){
