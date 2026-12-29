@@ -352,13 +352,17 @@ func (a *App) accounts(w http.ResponseWriter,r *http.Request) {
  rows,err:=a.db.Query(r.Context(),`
  SELECT b.id,b.owner_user_id,b.owner_username,b.owner_first_name,b.is_enabled,b.can_read_messages,b.sharing_enabled
  FROM business_accounts b
- WHERE b.owner_user_id=$1 OR b.customer_user_id=$1 OR EXISTS(
-   SELECT 1 FROM invited_customers ic
-   JOIN archive_entitlements e ON e.customer_user_id=ic.telegram_user_id AND e.admin_user_id=ic.admin_user_id
-   WHERE ic.telegram_user_id=b.customer_user_id AND ic.admin_user_id=b.admin_user_id
-     AND ($1=$2 OR ic.admin_user_id=$1)
-     AND e.status='active' AND e.expires_at>NOW()
- )
+ WHERE $1=$2
+    OR (b.owner_user_id=$1 AND b.customer_user_id IS NULL)
+    OR EXISTS(
+      SELECT 1 FROM archive_entitlements e
+      JOIN service_admins sa ON sa.telegram_user_id=e.admin_user_id
+      WHERE e.customer_user_id=b.customer_user_id
+        AND e.admin_user_id=b.admin_user_id
+        AND e.status='active' AND e.expires_at>NOW()
+        AND sa.is_active=TRUE AND sa.license_expires_at>NOW()
+        AND ($1=$2 OR $1=e.customer_user_id OR $1=e.admin_user_id)
+    )
  ORDER BY b.connected_at DESC LIMIT 300`,uid,mustParseID(a.adminID))
  if err!=nil { http.Error(w,"database error",500); return }
  defer rows.Close()
