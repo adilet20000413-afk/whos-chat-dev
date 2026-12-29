@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: whoschat
       POSTGRES_USER: whoschat
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_whoschat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD to a unique database password}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,9 +22,9 @@ services:
       PUBLIC_WEBHOOK_URL: ${PUBLIC_WEBHOOK_URL:?Set PUBLIC_WEBHOOK_URL}
       ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:?Set ADMIN_TELEGRAM_ID}
       YOUR_USER_ID: ${YOUR_USER_ID:-${ADMIN_TELEGRAM_ID}}
-      DATABASE_URL: postgres://whoschat:${POSTGRES_PASSWORD:-change_me_whoschat}@postgres:5432/whoschat?sslmode=disable
+      DATABASE_URL: postgres://whoschat:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/whoschat?sslmode=disable
       NOALIBI_DB_SCHEMA: ${NOALIBI_DB_SCHEMA:-noalibi}
-      NOALIBI_DATABASE_URL: ${NOALIBI_DATABASE_URL:-postgres://whoschat:${POSTGRES_PASSWORD:-change_me_whoschat}@postgres:5432/whoschat?sslmode=disable}
+      NOALIBI_DATABASE_URL: ${NOALIBI_DATABASE_URL:-postgres://whoschat:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/whoschat?sslmode=disable}
       WEB_ADDR: :8090
       MEDIA_MAX_MB: ${MEDIA_MAX_MB:-50}
       MEDIA_BACKFILL_BATCH: ${MEDIA_BACKFILL_BATCH:-40}
