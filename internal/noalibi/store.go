@@ -899,19 +899,19 @@ func (ms *MessageStore) PurgeExpiredArchiveData(ctx context.Context, cutoff time
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	tag, err := tx.Exec(ctx, \`DELETE FROM message_events WHERE archived_at < $1\`, cutoff)
+	tag, err := tx.Exec(ctx, `DELETE FROM message_events WHERE archived_at < $1`, cutoff)
 	if err != nil {
 		return counts, err
 	}
 	counts.Events = tag.RowsAffected()
 
-	tag, err = tx.Exec(ctx, \`UPDATE messages SET media_bytes = NULL, media_captured_at = NULL WHERE media_bytes IS NOT NULL AND media_captured_at < $1\`, cutoff)
+	tag, err = tx.Exec(ctx, `UPDATE messages SET media_bytes = NULL, media_captured_at = NULL WHERE media_bytes IS NOT NULL AND media_captured_at < $1`, cutoff)
 	if err != nil {
 		return counts, err
 	}
 	counts.Media = tag.RowsAffected()
 
-	tag, err = tx.Exec(ctx, \`DELETE FROM messages WHERE updated_at < $1\`, cutoff)
+	tag, err = tx.Exec(ctx, `DELETE FROM messages WHERE updated_at < $1`, cutoff)
 	if err != nil {
 		return counts, err
 	}
@@ -2031,7 +2031,7 @@ func (ms *MessageStore) CompleteReferral(
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var inviterID int64
-	err = tx.QueryRow(ctx, \`SELECT inviter_user_id FROM referrals WHERE invited_user_id = $1 AND bonus_granted_at IS NULL FOR UPDATE\`, invitedID).Scan(&inviterID)
+	err = tx.QueryRow(ctx, `SELECT inviter_user_id FROM referrals WHERE invited_user_id = $1 AND bonus_granted_at IS NULL FOR UPDATE`, invitedID).Scan(&inviterID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -2039,7 +2039,7 @@ func (ms *MessageStore) CompleteReferral(
 		return 0, false, err
 	}
 
-	tag, err := tx.Exec(ctx, \`UPDATE referrals SET connected_at = NOW(), bonus_granted_at = NOW() WHERE invited_user_id = $1 AND bonus_granted_at IS NULL\`, invitedID)
+	tag, err := tx.Exec(ctx, `UPDATE referrals SET connected_at = NOW(), bonus_granted_at = NOW() WHERE invited_user_id = $1 AND bonus_granted_at IS NULL`, invitedID)
 	if err != nil {
 		return 0, false, err
 	}
@@ -2047,11 +2047,11 @@ func (ms *MessageStore) CompleteReferral(
 		return 0, false, nil
 	}
 
-	_, err = tx.Exec(ctx, \`
+	_, err = tx.Exec(ctx, `
 		UPDATE bot_subscribers
 		SET referral_bonus_until = GREATEST(COALESCE(referral_bonus_until, NOW()), NOW()) + ($2 * INTERVAL '1 second'),
 		    updated_at = NOW()
-		WHERE user_id = $1\`,
+		WHERE user_id = $1`,
 		inviterID, int64(referralBonusDuration/time.Second))
 	if err != nil {
 		return 0, false, err
@@ -2085,7 +2085,7 @@ func (ms *MessageStore) ListArchivedChangesForSubscriber(ctx context.Context, us
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	rows, err := ms.db.Query(ctx, \`
+	rows, err := ms.db.Query(ctx, `
 		SELECT c.chat_title, e.message_id, e.event_type, e.text, e.caption,
 		       COALESCE(e.media_type, ''), COALESCE(e.media_file_id, ''),
 		       COALESCE(m.from_username, ''), COALESCE(m.from_name, ''), e.archived_at
@@ -2101,7 +2101,7 @@ func (ms *MessageStore) ListArchivedChangesForSubscriber(ctx context.Context, us
 		WHERE e.event_type IN ('edited', 'deleted', 'reply_backup')
 		  AND e.archived_at >= NOW() - INTERVAL '30 days'
 		ORDER BY e.archived_at ASC, e.id ASC
-		LIMIT $2\`, userID, limit)
+		LIMIT $2`, userID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -2313,22 +2313,11 @@ func (ms *MessageStore) GrantSubscriberSubscription(ctx context.Context, userID 
 		return time.Time{}, errors.New("invalid user id or subscription duration")
 	}
 	var expires time.Time
-	err := ms.db.QueryRow(ctx, \`
+	err := ms.db.QueryRow(ctx, `
 		UPDATE bot_subscribers
 		SET subscription_until = GREATEST(COALESCE(subscription_until, NOW()), NOW()) + make_interval(days => $2),
 		    updated_at = NOW()
 		WHERE user_id = $1
-		RETURNING subscription_until\`, userID, days).Scan(&expires)
-	return expires, err
-}
-ctx context.Context, userID int64, months int) (time.Time, error) {
-	if userID <= 0 || (months != 1 && months != 2 && months != 3) { return time.Time{}, errors.New("invalid user id or subscription duration") }
-	var expires time.Time
-	err := ms.db.QueryRow(ctx, `
-		UPDATE bot_subscribers
-		SET subscription_until = GREATEST(COALESCE(subscription_until, NOW()), NOW()) + make_interval(months => $2),
-		    updated_at = NOW()
-		WHERE user_id = $1
-		RETURNING subscription_until`, userID, months).Scan(&expires)
+		RETURNING subscription_until`, userID, days).Scan(&expires)
 	return expires, err
 }
