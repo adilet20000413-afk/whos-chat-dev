@@ -37,6 +37,8 @@ type Engine struct {
 	access *AccessControl
 	web *WebServer
 	mediaMaxBytes int64
+	webPublicURL string
+	webToken string
 	cancel context.CancelFunc
 }
 
@@ -46,6 +48,9 @@ func NewEngine(parent context.Context, cfg Config) (*Engine, error) {
 	}
 	if strings.TrimSpace(cfg.DatabaseURL) == "" {
 		return nil, errors.New("NOALIBI_DATABASE_URL is required")
+	}
+	if len(strings.TrimSpace(cfg.WebToken)) < 32 {
+		return nil, errors.New("WEB_UI_TOKEN must contain at least 32 characters; web access is fail-closed")
 	}
 	adminID, err := strconv.ParseInt(strings.TrimSpace(cfg.AdminUserID), 10, 64)
 	if err != nil || adminID <= 0 {
@@ -69,15 +74,13 @@ func NewEngine(parent context.Context, cfg Config) (*Engine, error) {
 		{Command: "cabinet", Description: "👤 Личный кабинет"},
 		{Command: "referral", Description: "👥 Пригласить друга"},
 		{Command: "bonuses", Description: "🎁 История бонусов"},
-		{Command: "share", Description: "🔐 Разрешить архивирование"},
-		{Command: "stop_share", Description: "⛔ Остановить архивирование"},
 	}}); err != nil { log.Printf("set combined bot commands: %v", err) }
 	if updated, err := store.RecalculateOwnerFlags(parent); err != nil {
 		log.Printf("NO ALIBI owner flags recalculation failed: %v", err)
 	} else if updated > 0 { log.Printf("NO ALIBI owner flags recalculated: %d message(s)", updated) }
 
 	ctx, cancel := context.WithCancel(parent)
-	engine := &Engine{bot:b, store:store, access:access, mediaMaxBytes:int64(cfg.MediaMaxMB)<<20, cancel:cancel}
+	engine := &Engine{bot:b, store:store, access:access, mediaMaxBytes:int64(cfg.MediaMaxMB)<<20, webPublicURL:strings.TrimSpace(cfg.WebPublicURL), webToken:strings.TrimSpace(cfg.WebToken), cancel:cancel}
 	startPhotoRetentionWorker(ctx, store, cfg.PhotoRetentionDays, time.Hour)
 	startMediaBackfillWorker(ctx, store, b, engine.mediaMaxBytes,
 		time.Duration(cfg.MediaBackfillIntervalSec)*time.Second,
@@ -97,7 +100,7 @@ func (e *Engine) HandleUpdate(ctx context.Context, raw []byte) error {
 	if e == nil { return nil }
 	var update models.Update
 	if err := json.Unmarshal(raw, &update); err != nil { return fmt.Errorf("decode NO ALIBI update: %w", err) }
-	handleUpdate(ctx, e.bot, &update, e.store, e.access, e.mediaMaxBytes, "", "")
+	handleUpdate(ctx, e.bot, &update, e.store, e.access, e.mediaMaxBytes, e.webPublicURL, e.webToken)
 	return nil
 }
 
