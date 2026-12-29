@@ -791,7 +791,7 @@ func sendHowItWorksKeyboard(
 	}
 }
 func howItWorksText() string {
-	return strings.TrimSpace(\`
+	return strings.TrimSpace(`
 <b>Как работает NO ALIBI?</b>
 
 1. 🔌 Нажмите «Подключить» и добавьте бота в настройках Telegram Business, выдав необходимые разрешения.
@@ -807,5 +807,5 @@ func howItWorksText() string {
 6. 🔔 Сервер принимает доступные обновления, даже когда вы офлайн.
 
 <b>Важно:</b> сообщения до подключения или не переданные Telegram через Business API восстановить нельзя.
-\`)
+`)
 }
