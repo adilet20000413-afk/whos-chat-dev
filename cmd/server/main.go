@@ -56,7 +56,7 @@ func main() {
  if err=db.Ping(ctx); err!=nil { log.Fatal(err) }
  token:=os.Getenv("BOT_TOKEN"); secret:=os.Getenv("WEBHOOK_SECRET"); adminID:=os.Getenv("ADMIN_TELEGRAM_ID")
  if token=="" || secret=="" || adminID=="" || adminID=="0" { log.Fatal("BOT_TOKEN, WEBHOOK_SECRET and ADMIN_TELEGRAM_ID are required") }
- for _, migrationName := range []string{"001_init.sql","003_admin_licenses.sql","004_license_payments.sql","005_admin_managed_customer_access.sql","006_customer_tariffs.sql","007_unlimited_paid_customer_seats.sql"} {
+ for _, migrationName := range []string{"001_init.sql","003_admin_licenses.sql","004_license_payments.sql","005_admin_managed_customer_access.sql","006_customer_tariffs.sql","007_unlimited_paid_customer_seats.sql","008_manual_admin_invites.sql"} {
   migration, readErr := os.ReadFile(filepath.Join("migrations",migrationName))
   if readErr != nil { log.Fatalf("read migration %s: %v",migrationName,readErr) }
   if _, execErr := db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); execErr != nil { log.Fatalf("apply migration %s: %v",migrationName,execErr) }
@@ -95,7 +95,6 @@ func main() {
  mux.HandleFunc("/api/revision-media",a.revisionMedia)
  mux.HandleFunc("/api/admin/overview",a.adminPanel)
  mux.HandleFunc("/api/admin/admins",a.adminPanel)
- mux.HandleFunc("/api/admin/customer-request",a.adminPanel)
  mux.Handle("/",http.FileServer(http.Dir("web")))
  port:=os.Getenv("PORT"); if port=="" {port="8080"}
  srv:=&http.Server{Addr:":"+port,Handler:securityHeaders(mux),ReadHeaderTimeout:5*time.Second,IdleTimeout:60*time.Second}
