@@ -345,6 +345,7 @@ func (ms *MessageStore) SaveMessage(ctx context.Context, snapshot MessageSnapsho
 			media_filename,
 			media_mime,
 			media_bytes,
+			media_captured_at,
 			reply_to_message_id,
 			message_date,
 			updated_at,
@@ -352,8 +353,9 @@ func (ms *MessageStore) SaveMessage(ctx context.Context, snapshot MessageSnapsho
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
-			$9, $10, $11, $12, $13, $14, $15, $16,
-			$17, NOW(), $18
+			$9, $10, $11, $12, $13, $14, $15,
+			CASE WHEN $15::bytea IS NULL THEN NULL ELSE NOW() END,
+			$16, $17, NOW(), $18
 		)
 		ON CONFLICT (business_connection_id, chat_id, message_id)
 		DO UPDATE SET
@@ -369,6 +371,7 @@ func (ms *MessageStore) SaveMessage(ctx context.Context, snapshot MessageSnapsho
 			media_filename = COALESCE(EXCLUDED.media_filename, messages.media_filename),
 			media_mime = COALESCE(EXCLUDED.media_mime, messages.media_mime),
 			media_bytes = COALESCE(EXCLUDED.media_bytes, messages.media_bytes),
+			media_captured_at = CASE WHEN EXCLUDED.media_bytes IS NOT NULL THEN NOW() ELSE messages.media_captured_at END,
 			reply_to_message_id = COALESCE(EXCLUDED.reply_to_message_id, messages.reply_to_message_id),
 			is_deleted = FALSE,
 			deleted_at = NULL,
@@ -410,9 +413,10 @@ func (ms *MessageStore) SaveMessage(ctx context.Context, snapshot MessageSnapsho
 			caption,
 			media_type,
 			media_file_id,
-			created_at
+			created_at,
+			archived_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())`,
 		conversationID,
 		snapshot.BusinessConnectionID,
 		snapshot.ChatID,
@@ -1601,6 +1605,7 @@ func (ms *MessageStore) UpdateMediaPayload(
 		`UPDATE messages
 		SET
 			media_bytes = $4,
+			media_captured_at = NOW(),
 			media_filename = COALESCE(NULLIF($5, ''), media_filename),
 			media_mime = COALESCE(NULLIF($6, ''), media_mime),
 			updated_at = NOW()
@@ -1638,6 +1643,7 @@ func (ms *MessageStore) UpdateConversationMediaPayload(
 		`UPDATE messages
 		SET
 			media_bytes = $3,
+			media_captured_at = NOW(),
 			media_filename = COALESCE(NULLIF($4, ''), media_filename),
 			media_mime = COALESCE(NULLIF($5, ''), media_mime),
 			updated_at = NOW()
@@ -1892,7 +1898,7 @@ func nullBytes(v []byte) any {
 	return v
 }
 
-const trialDuration = 10 * time.Minute
+const trialDuration = 48 * time.Hour
 
 // Биринчи жолу гана акысыз мөөнөт берет.
 func (ms *MessageStore) EnsureTrial(
