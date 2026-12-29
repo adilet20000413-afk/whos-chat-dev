@@ -79,7 +79,7 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
    _,err=tx.Exec(r.Context(),`UPDATE admin_invites SET is_active=FALSE WHERE admin_user_id=$1 AND is_active=TRUE`,in.TelegramUserID)
    if err==nil {
     _,err=tx.Exec(r.Context(),`INSERT INTO admin_invites(token,admin_user_id,max_uses,uses,expires_at,is_active,plan,duration_months)
-      VALUES($1,$2,$3,0,NOW()+INTERVAL '1 year',TRUE,'full',$4)`,token,in.TelegramUserID,in.CustomerLimit,in.Months)
+      VALUES($1,$2,$3,0,NOW()+INTERVAL '1 year',TRUE,'private',$4)`,token,in.TelegramUserID,in.CustomerLimit,in.Months)
    }
    if err!=nil {http.Error(w,"invite creation failed",500);return}
    if err=tx.Commit(r.Context());err!=nil {http.Error(w,"database error",500);return}
