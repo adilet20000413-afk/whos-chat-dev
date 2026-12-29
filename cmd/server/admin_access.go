@@ -17,7 +17,13 @@ import (
 func randomInviteToken() (string,error) { b:=make([]byte,18); if _,err:=rand.Read(b);err!=nil{return "",err}; return hex.EncodeToString(b),nil }
 
 func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
- if m.From==nil || m.Chat.Type!="private" || strings.TrimSpace(m.Text)=="" { return false }
+ if m.From==nil || m.Chat.Type!="private" { return false }
+ if len(m.Photo)>0 && strings.TrimSpace(m.Text)=="" {
+  var paymentID int64
+  err:=a.db.QueryRow(ctx,`UPDATE license_payments SET receipt_file_id=$2 WHERE payer_user_id=$1 AND status='pending' RETURNING id`,m.From.ID,m.Photo[len(m.Photo)-1].FileID).Scan(&paymentID)
+  if err==nil { a.sendTelegram(m.Chat.ID,fmt.Sprintf("Чек төлөм өтүнүчүнө №%d тиркелди. Ырастоону күтүңүз.",paymentID)); a.sendTelegram(mustParseID(a.adminID),fmt.Sprintf("Жаңы төлөм чеги: №%d. Текшерип, /approve %d же /reject %d колдонуңуз.",paymentID,paymentID,paymentID)); return true }
+ }
+ if strings.TrimSpace(m.Text)=="" { return false }
  fields:=strings.Fields(m.Text); if len(fields)==0{return false}
  command:=strings.ToLower(strings.Split(fields[0],"@")[0])
  isRoot:=fmt.Sprint(m.From.ID)==a.adminID
@@ -37,6 +43,14 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   _,err:=a.db.Exec(ctx,`UPDATE service_admins SET is_active=FALSE WHERE telegram_user_id=$1`,id)
   if err!=nil{a.sendTelegram(m.Chat.ID,"Өчүрүүдө ката кетти.")}else{a.sendTelegram(m.Chat.ID,fmt.Sprintf("Администратор өчүрүлдү: %d",id));a.sendTelegram(id,"Администратордук укугуңуз өчүрүлдү.")}
   return true
+ case "/payments":
+  if !isRoot {a.sendTelegram(m.Chat.ID,"Бул буйрук негизги администратор үчүн.");return true}
+  rows,err:=a.db.Query(ctx,`SELECT id,payer_user_id,purpose,amount_som,created_at,receipt_file_id<>'' FROM license_payments WHERE status='pending' ORDER BY created_at ASC LIMIT 100`)
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Төлөмдөрдү алуу мүмкүн болгон жок.");return true}
+  defer rows.Close();var lines []string
+  for rows.Next(){var id,payer int64;var purpose string;var amount int;var created time.Time;var receipt bool;if rows.Scan(&id,&payer,&purpose,&amount,&created,&receipt)==nil{lines=append(lines,fmt.Sprintf("#%d | user %d | %s | %d сом | чек: %t",id,payer,purpose,amount,receipt))}}
+  if len(lines)==0{lines=append(lines,"Күтүп жаткан төлөм жок.")}
+  a.sendTelegram(m.Chat.ID,strings.Join(lines,"\\n"));return true
  case "/admins":
   if !isRoot {a.sendTelegram(m.Chat.ID,"Бул буйрук негизги администратор үчүн.");return true}
   rows,err:=a.db.Query(ctx,`SELECT telegram_user_id,COALESCE(license_expires_at::text,'лицензия жок'),is_active FROM service_admins ORDER BY created_at DESC LIMIT 100`)
@@ -83,7 +97,7 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   var payer,adminID int64;var customerID *int64;var purpose string
   err=tx.QueryRow(ctx,`SELECT payer_user_id,admin_user_id,customer_user_id,purpose FROM license_payments WHERE id=$1 AND status='pending' FOR UPDATE`,id).Scan(&payer,&adminID,&customerID,&purpose)
   if err!=nil{a.sendTelegram(m.Chat.ID,"Өтүнүч табылган жок же мурда каралган.");return true}
-  expiry:=time.Now().AddDate(1,0,0)
+  expiry:=oneYearFrom(time.Now())
   if purpose=="admin_license" {
    _,err=tx.Exec(ctx,`UPDATE service_admins SET license_expires_at=GREATEST(COALESCE(license_expires_at,NOW()),NOW())+INTERVAL '1 year',license_paid_at=NOW(),is_active=TRUE WHERE telegram_user_id=$1`,adminID)
   } else if customerID!=nil {
@@ -121,6 +135,8 @@ func (a *App) botUsername(ctx context.Context)(string,error){
  if err=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return "",err};if !result.OK||result.Result.Username==""{return "",fmt.Errorf("getMe did not return bot username")}
  return result.Result.Username,nil
 }
+
+func oneYearFrom(t time.Time) time.Time { return t.AddDate(1,0,0) }
 
 var _ = pgx.ErrNoRows
 var _ = log.Printf
