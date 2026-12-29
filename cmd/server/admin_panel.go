@@ -73,7 +73,8 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
   if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil||in.Count<1||in.Count>100||(in.Plan!="private"&&in.Plan!="full") {http.Error(w,"invalid plan or count",400);return}
   var active bool
   if err:=a.db.QueryRow(r.Context(),`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,uid).Scan(&active);err!=nil||!active {http.Error(w,"active admin license required",403);return}
-  price:=1000;if in.Plan=="full"{price=2000};amount:=price*in.Count
+  amount,priceErr:=customerTariffAmount(in.Plan,in.Count)
+  if priceErr!=nil {http.Error(w,"invalid tariff",400);return}
   var paymentID int64
   err:=a.db.QueryRow(r.Context(),`INSERT INTO license_payments(payer_user_id,admin_user_id,amount_som,purpose,requested_customer_count,requested_plan) VALUES($1,$1,$2,'customer_access',$3,$4) RETURNING id`,uid,amount,in.Count,in.Plan).Scan(&paymentID)
   if err!=nil {http.Error(w,"an open payment request may already exist",409);return}
@@ -81,5 +82,14 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
   writeJSON(w,201,map[string]any{"ok":true,"payment_id":paymentID,"amount_som":amount,"count":in.Count,"plan":in.Plan})
  default:
   http.NotFound(w,r)
+ }
+}
+
+func customerTariffAmount(plan string,count int)(int,error) {
+ if count<1||count>100 {return 0,fmt.Errorf("customer count must be between 1 and 100")}
+ switch plan {
+ case "private": return count*1000,nil
+ case "full": return count*2000,nil
+ default: return 0,fmt.Errorf("unknown customer plan")
  }
 }
