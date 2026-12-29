@@ -1,33 +1,58 @@
-name: NO ALIBI Go checks
+name: NO ALIBI integrated checks
 
 on:
   push:
-    branches: ["feature/noalibi-miniapp-integration"]
+    branches: ["fix/start-webhook-embedded-noalibi", "fix/critical-audit-remediation"]
     paths:
-      - "noalibi/NoAlibi-main/**"
+      - "internal/noalibi/**"
+      - "cmd/server/**"
+      - "migrations/**"
+      - "go.mod"
+      - "go.sum"
       - ".github/workflows/noalibi.yml"
   pull_request:
-    branches: ["main", "master"]
+    branches: ["fix/start-webhook-embedded-noalibi"]
     paths:
-      - "noalibi/NoAlibi-main/**"
+      - "internal/noalibi/**"
+      - "cmd/server/**"
+      - "migrations/**"
+      - "go.mod"
+      - "go.sum"
       - ".github/workflows/noalibi.yml"
 
+permissions:
+  contents: read
+
 jobs:
-  noalibi:
+  integrated-noalibi:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: noalibi/NoAlibi-main
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: whoschat
+          POSTGRES_PASSWORD: test_password
+          POSTGRES_DB: whoschat
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whoschat -d whoschat"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://whoschat:test_password@localhost:5432/whoschat?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
           cache: true
-          cache-dependency-path: noalibi/NoAlibi-main/go.sum
-      - name: Resolve and verify module checksums
+      - name: Resolve dependencies
         run: go mod tidy
-      - name: Test NO ALIBI
+      - name: Test integrated products
         run: go test ./...
-      - name: Build NO ALIBI
-        run: go build ./...
+      - name: Vet integrated products
+        run: go vet ./...
+      - name: Build WHO'S CHAT with embedded NO ALIBI
+        run: go build ./cmd/server
