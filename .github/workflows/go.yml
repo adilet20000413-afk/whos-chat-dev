@@ -3,7 +3,7 @@ on:
   push:
     branches: ["main", "master", "feature/noalibi-miniapp-integration", "fix/start-webhook-embedded-noalibi", "feature/admin-licenses-invites-access"]
   pull_request:
-    branches: ["main", "master"]
+    branches: ["main", "master", "fix/start-webhook-embedded-noalibi"]
 jobs:
   build:
     runs-on: ubuntu-latest
