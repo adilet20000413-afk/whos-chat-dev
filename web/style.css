@@ -26,3 +26,9 @@
 .danger{background:#fff0ef;color:#b42318}
 
 .owner-client-add{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:20;width:min(calc(100% - 32px),728px);border:0;border-radius:14px;padding:15px 18px;background:#1687e8;color:#fff;font:inherit;font-weight:750;font-size:15px;box-shadow:0 6px 22px #1267b544;cursor:pointer}.owner-client-add:active{background:#096fc9;transform:translateX(-50%) scale(.99)}#adminContent{padding-bottom:76px}
+
+/* Voice messages and tappable Telegram sticker packs */
+.bubble audio.voiceMessage{display:block;width:min(100%,300px);min-width:230px;height:42px;margin-top:8px;accent-color:#2481cc}
+.stickerTap{display:inline-flex;align-items:center;justify-content:center;max-width:100%;border-radius:14px;text-decoration:none;cursor:pointer;touch-action:manipulation}
+.stickerTap:active{transform:scale(.96)}
+.stickerTap .sticker{pointer-events:none}
