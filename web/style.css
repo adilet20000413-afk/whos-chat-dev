@@ -10,3 +10,17 @@
 .bubble.deleted{opacity:.78;border-style:dashed}.bubble.deleted .stamp{color:#b05b55}
 
 .revisionList{margin-top:8px;border-top:1px solid #dce5eb;padding-top:6px;font-size:12px}.revisionList summary{cursor:pointer;color:#567083}.revision{padding:8px 0;border-bottom:1px solid #e6ebf0}.revisionText{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.admin-nav{border:0;border-radius:10px;padding:8px 10px;background:#ffffff25;color:white;font-weight:650}
+.admin-content{display:flex;flex-direction:column;gap:14px}
+.admin-section{background:white;border:1px solid #e3e9ef;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:9px}
+.admin-section h2{font-size:16px;margin:0}
+.admin-muted{font-size:12px;color:#71808e;margin:0;line-height:1.45}
+.admin-input{width:100%;padding:12px;border:1px solid #dbe3ea;border-radius:10px;background:#fff;font:inherit}
+.admin-price{font-size:18px}
+.admin-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid #edf0f3}
+.admin-row-info{display:flex;flex-direction:column;gap:4px;min-width:0}
+.admin-row small,.admin-row-info small{font-size:11px;color:#71808e;overflow-wrap:anywhere}
+.primary,.danger{border:0;border-radius:10px;padding:12px 14px;font:inherit;font-weight:650}
+.primary{background:#2481cc;color:white}
+.danger{background:#fff0ef;color:#b42318}
