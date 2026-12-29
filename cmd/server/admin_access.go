@@ -86,14 +86,30 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   if err!=nil{a.sendTelegram(m.Chat.ID,"Шилтеме сакталбай калды.");return true}
   username,err:=a.botUsername(ctx);if err!=nil{a.sendTelegram(m.Chat.ID,"Боттун username'ин алуу мүмкүн болгон жок.");return true}
   a.sendTelegram(m.Chat.ID,"Сиздин жеке чакыруу шилтемеңиз:\nhttps://t.me/"+username+"?start="+token);return true
- case "/pay":
+ case "/customer_enable","/customer_disable":
+  if len(fields)!=2 {a.sendTelegram(m.Chat.ID,"Колдонуу: /customer_enable TELEGRAM_ID же /customer_disable TELEGRAM_ID");return true}
+  var customerID int64
+  if _,err:=fmt.Sscan(fields[1],&customerID);err!=nil||customerID<=0 {a.sendTelegram(m.Chat.ID,"Кардардын Telegram ID'си туура эмес.");return true}
   var adminID int64
-  err:=a.db.QueryRow(ctx,`SELECT admin_user_id FROM invited_customers WHERE telegram_user_id=$1`,m.From.ID).Scan(&adminID)
-  if err!=nil{a.sendTelegram(m.Chat.ID,"Адегенде администратордун чакыруу шилтемеси аркылуу кириңиз.");return true}
-  var id int64
-  err=a.db.QueryRow(ctx,`INSERT INTO license_payments(payer_user_id,admin_user_id,customer_user_id,amount_som,purpose) VALUES($1,$2,$1,5000,'customer_access') RETURNING id`,m.From.ID,adminID).Scan(&id)
-  if err!=nil{a.sendTelegram(m.Chat.ID,"Ачык төлөм өтүнүчүңүз бар же базага ката кетти.");return true}
-  a.sendTelegram(m.Chat.ID,fmt.Sprintf("Төлөм өтүнүчү №%d түзүлдү. Баасы: 5 000 сом, мөөнөтү: 1 жыл. Төлөм кол менен ырасталгандан кийин Mini App ачылат.",id));return true
+  err:=a.db.QueryRow(ctx,`SELECT admin_user_id FROM invited_customers WHERE telegram_user_id=$1`,customerID).Scan(&adminID)
+  if err!=nil {a.sendTelegram(m.Chat.ID,"Бул кардар чакыруу аркылуу катталган эмес.");return true}
+  if !isRoot && adminID!=m.From.ID {a.sendTelegram(m.Chat.ID,"Бул кардар сиздин тизмеңизде жок.");return true}
+  if command=="/customer_disable" {
+   _,err=a.db.Exec(ctx,`UPDATE archive_entitlements SET status='revoked' WHERE customer_user_id=$1 AND admin_user_id=$2 AND status='active'`,customerID,adminID)
+   if err!=nil{a.sendTelegram(m.Chat.ID,"Уруксатты өчүрүүдө ката кетти.")}else{a.sendTelegram(m.Chat.ID,"Кардардын Mini App уруксаты өчүрүлдү.");a.sendTelegram(customerID,"WHO'S CHAT архивине кирүү уруксаты өчүрүлдү.")}
+   return true
+  }
+  var licenseExpiry time.Time
+  err=a.db.QueryRow(ctx,`SELECT license_expires_at FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW()`,adminID).Scan(&licenseExpiry)
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Кардардын уруксатын берүү үчүн администратордун лицензиясы активдүү болушу керек.");return true}
+  _,err=a.db.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,approved_by,expires_at) VALUES($1,$2,'full','active',0,NOW(),$3,$4) ON CONFLICT DO NOTHING`,adminID,customerID,m.From.ID,licenseExpiry)
+  if err!=nil {
+   _,err=a.db.Exec(ctx,`UPDATE archive_entitlements SET status='active',expires_at=$3,approved_at=NOW(),approved_by=$4 WHERE admin_user_id=$1 AND customer_user_id=$2`,adminID,customerID,licenseExpiry,m.From.ID)
+  }
+  if err!=nil{a.sendTelegram(m.Chat.ID,"Кардарга уруксат берүүдө ката кетти.")}else{a.sendTelegram(m.Chat.ID,"Кардардын Mini App уруксаты активдешти.");a.sendTelegram(customerID,"WHO'S CHAT Mini App'ка кирүү уруксатыңыз активдүү болду.")}
+  return true
+ case "/pay":
+  a.sendTelegram(m.Chat.ID,"Сиздин Mini App уруксатыңызды администратор башкарат. Администратордон кирүү уруксатын активдештирүүнү сураныңыз.");return true
  case "/approve","/reject":
   if !isRoot {a.sendTelegram(m.Chat.ID,"Төлөмдөрдү негизги администратор гана ырастайт.");return true}
   if len(fields)!=2{a.sendTelegram(m.Chat.ID,"Колдонуу: /approve ID же /reject ID");return true}
