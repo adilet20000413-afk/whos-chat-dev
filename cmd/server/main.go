@@ -378,7 +378,7 @@ func (a *App) chats(w http.ResponseWriter,r *http.Request) {
  SELECT c.id,c.telegram_chat_id,c.chat_type,c.title,c.username,c.last_message_text,c.last_message_at
  FROM chats c JOIN business_accounts a ON a.id=c.account_id
  WHERE c.account_id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE
- AND (a.owner_user_id=$2 OR EXISTS(
+ AND ((a.owner_user_id=$2 AND ($2=$3 OR a.customer_user_id IS NULL)) OR EXISTS(
    SELECT 1 FROM archive_entitlements e
    JOIN service_admins s ON s.telegram_user_id=e.admin_user_id
    WHERE e.customer_user_id=a.customer_user_id
@@ -410,7 +410,7 @@ func (a *App) messages(w http.ResponseWriter,r *http.Request) {
  SELECT m.id,m.telegram_message_id,m.sender_name,m.direction,m.text,m.media_kind,m.media_file_name,m.sent_at,m.is_deleted
  FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id
  WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE
- AND (a.owner_user_id=$2 OR EXISTS(
+ AND ((a.owner_user_id=$2 AND ($2=$3 OR a.customer_user_id IS NULL)) OR EXISTS(
    SELECT 1 FROM archive_entitlements e
    JOIN service_admins s ON s.telegram_user_id=e.admin_user_id
    WHERE e.customer_user_id=a.customer_user_id
@@ -437,7 +437,7 @@ func (a *App) revisions(w http.ResponseWriter,r *http.Request) {
  SELECT v.id,v.telegram_message_id,v.sender_name,v.direction,v.text,v.media_kind,v.media_file_id,v.captured_at
  FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id
  WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE
- AND (a.owner_user_id=$2 OR EXISTS(
+ AND ((a.owner_user_id=$2 AND ($2=$3 OR a.customer_user_id IS NULL)) OR EXISTS(
    SELECT 1 FROM archive_entitlements e
    JOIN service_admins s ON s.telegram_user_id=e.admin_user_id
    WHERE e.customer_user_id=a.customer_user_id
@@ -467,7 +467,7 @@ func (a *App) media(w http.ResponseWriter,r *http.Request) {
  SELECT m.media_file_id,COALESCE(m.media_mime_type,''),m.media_kind,m.media_bytes
  FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id
  WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE
- AND (a.owner_user_id=$2 OR EXISTS(
+ AND ((a.owner_user_id=$2 AND ($2=$3 OR a.customer_user_id IS NULL)) OR EXISTS(
    SELECT 1 FROM archive_entitlements e
    JOIN service_admins s ON s.telegram_user_id=e.admin_user_id
    WHERE e.customer_user_id=a.customer_user_id
@@ -523,7 +523,7 @@ func (a *App) revisionMedia(w http.ResponseWriter,r *http.Request) {
  SELECT v.media_file_id,COALESCE(v.media_mime_type,''),v.media_kind,v.media_bytes
  FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id
  WHERE v.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE
- AND (a.owner_user_id=$2 OR EXISTS(
+ AND ((a.owner_user_id=$2 AND ($2=$3 OR a.customer_user_id IS NULL)) OR EXISTS(
    SELECT 1 FROM archive_entitlements e
    JOIN service_admins s ON s.telegram_user_id=e.admin_user_id
    WHERE e.customer_user_id=a.customer_user_id
