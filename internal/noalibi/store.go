@@ -879,25 +879,48 @@ func (ms *MessageStore) ListSubscriberIDs(ctx context.Context) ([]int64, error) 
 	return out, rows.Err()
 }
 
-func (ms *MessageStore) PurgePhotoBytesOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
+type ArchiveCleanupCounts struct {
+	Messages int64
+	Events   int64
+	Media    int64
+}
+
+// PurgeExpiredArchiveData applies rolling retention to message records,
+// individual media payloads, and event snapshots using their stored timestamps.
+// Demo videos are static assets and are not stored in these archive tables.
+func (ms *MessageStore) PurgeExpiredArchiveData(ctx context.Context, cutoff time.Time) (ArchiveCleanupCounts, error) {
+	var counts ArchiveCleanupCounts
 	if cutoff.IsZero() {
-		return 0, errors.New("cutoff time is zero")
+		return counts, errors.New("cutoff time is zero")
 	}
-
-	tag, err := ms.db.Exec(
-		ctx,
-		`UPDATE messages
-		SET media_bytes = NULL
-		WHERE media_type = 'photo'
-			AND media_bytes IS NOT NULL
-			AND first_seen_at < $1`,
-		cutoff,
-	)
+	tx, err := ms.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return 0, err
+		return counts, err
 	}
+	defer func() { _ = tx.Rollback(ctx) }()
 
-	return tag.RowsAffected(), nil
+	tag, err := tx.Exec(ctx, \`DELETE FROM message_events WHERE archived_at < $1\`, cutoff)
+	if err != nil {
+		return counts, err
+	}
+	counts.Events = tag.RowsAffected()
+
+	tag, err = tx.Exec(ctx, \`UPDATE messages SET media_bytes = NULL, media_captured_at = NULL WHERE media_bytes IS NOT NULL AND media_captured_at < $1\`, cutoff)
+	if err != nil {
+		return counts, err
+	}
+	counts.Media = tag.RowsAffected()
+
+	tag, err = tx.Exec(ctx, \`DELETE FROM messages WHERE updated_at < $1\`, cutoff)
+	if err != nil {
+		return counts, err
+	}
+	counts.Messages = tag.RowsAffected()
+
+	if err := tx.Commit(ctx); err != nil {
+		return counts, err
+	}
+	return counts, nil
 }
 
 func (ms *MessageStore) ListBotUsersPaged(
@@ -1997,76 +2020,103 @@ func (ms *MessageStore) RegisterReferral(
 func (ms *MessageStore) CompleteReferral(
 	ctx context.Context,
 	invitedID int64,
-) (bool, error) {
+) (int64, bool, error) {
 	if invitedID <= 0 {
-		return false, errors.New("invalid invited user id")
+		return 0, false, errors.New("invalid invited user id")
 	}
-
 	tx, err := ms.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var inviterID int64
-
-	err = tx.QueryRow(
-		ctx,
-		`SELECT inviter_user_id
-		FROM referrals
-		WHERE invited_user_id = $1
-		  AND bonus_granted_at IS NULL
-		FOR UPDATE`,
-		invitedID,
-	).Scan(&inviterID)
-
+	err = tx.QueryRow(ctx, \`SELECT inviter_user_id FROM referrals WHERE invited_user_id = $1 AND bonus_granted_at IS NULL FOR UPDATE\`, invitedID).Scan(&inviterID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 
-	tag, err := tx.Exec(
-		ctx,
-		`UPDATE referrals
-		SET connected_at = NOW(),
-		    bonus_granted_at = NOW()
-		WHERE invited_user_id = $1
-		  AND bonus_granted_at IS NULL`,
-		invitedID,
-	)
+	tag, err := tx.Exec(ctx, \`UPDATE referrals SET connected_at = NOW(), bonus_granted_at = NOW() WHERE invited_user_id = $1 AND bonus_granted_at IS NULL\`, invitedID)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	if tag.RowsAffected() == 0 {
-		return false, nil
+		return 0, false, nil
 	}
 
-	_, err = tx.Exec(
-		ctx,
-		`UPDATE bot_subscribers
-		SET referral_bonus_until =
-			GREATEST(
-				COALESCE(referral_bonus_until, NOW()),
-				NOW()
-			) + ($2 * INTERVAL '1 second'),
-			updated_at = NOW()
-		WHERE user_id = $1`,
-		inviterID,
-		int64(referralBonusDuration/time.Second),
-	)
+	_, err = tx.Exec(ctx, \`
+		UPDATE bot_subscribers
+		SET referral_bonus_until = GREATEST(COALESCE(referral_bonus_until, NOW()), NOW()) + ($2 * INTERVAL '1 second'),
+		    updated_at = NOW()
+		WHERE user_id = $1\`,
+		inviterID, int64(referralBonusDuration/time.Second))
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
-
 	if err := tx.Commit(ctx); err != nil {
-		return false, err
+		return 0, false, err
 	}
+	return inviterID, true, nil
+}
 
-	return true, nil
+
+type ArchivedChange struct {
+	ChatTitle    string
+	MessageID    int
+	EventType    string
+	Text         string
+	Caption      string
+	MediaType    string
+	MediaFileID  string
+	FromUsername string
+	FromName     string
+	ArchivedAt   time.Time
+}
+
+// List recent changes saved during a locked period so they can be revealed
+// when the subscriber's access is activated.
+func (ms *MessageStore) ListArchivedChangesForSubscriber(ctx context.Context, userID int64, limit int) ([]ArchivedChange, error) {
+	if userID <= 0 {
+		return nil, errors.New("invalid subscriber id")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := ms.db.Query(ctx, \`
+		SELECT c.chat_title, e.message_id, e.event_type, e.text, e.caption,
+		       COALESCE(e.media_type, ''), COALESCE(e.media_file_id, ''),
+		       COALESCE(m.from_username, ''), COALESCE(m.from_name, ''), e.archived_at
+		FROM message_events e
+		JOIN conversations c ON c.id = e.conversation_id
+		JOIN business_accounts ba
+		  ON ba.business_connection_id = e.business_connection_id
+		 AND ba.owner_user_id = $1
+		LEFT JOIN messages m
+		  ON m.business_connection_id = e.business_connection_id
+		 AND m.chat_id = e.chat_id
+		 AND m.message_id = e.message_id
+		WHERE e.event_type IN ('edited', 'deleted', 'reply_backup')
+		  AND e.archived_at >= NOW() - INTERVAL '30 days'
+		ORDER BY e.archived_at ASC, e.id ASC
+		LIMIT $2\`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ArchivedChange, 0)
+	for rows.Next() {
+		var item ArchivedChange
+		if err := rows.Scan(&item.ChatTitle, &item.MessageID, &item.EventType,
+			&item.Text, &item.Caption, &item.MediaType, &item.MediaFileID,
+			&item.FromUsername, &item.FromName, &item.ArchivedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 type SubscriberAccountInfo struct {
@@ -2258,7 +2308,20 @@ func (ms *MessageStore) ListSubscribersForAdmin(ctx context.Context, search stri
 	return out, rows.Err()
 }
 
-func (ms *MessageStore) GrantSubscriberSubscription(ctx context.Context, userID int64, months int) (time.Time, error) {
+func (ms *MessageStore) GrantSubscriberSubscription(ctx context.Context, userID int64, days int) (time.Time, error) {
+	if userID <= 0 || (days != 7 && days != 14 && days != 21 && days != 30) {
+		return time.Time{}, errors.New("invalid user id or subscription duration")
+	}
+	var expires time.Time
+	err := ms.db.QueryRow(ctx, \`
+		UPDATE bot_subscribers
+		SET subscription_until = GREATEST(COALESCE(subscription_until, NOW()), NOW()) + make_interval(days => $2),
+		    updated_at = NOW()
+		WHERE user_id = $1
+		RETURNING subscription_until\`, userID, days).Scan(&expires)
+	return expires, err
+}
+ctx context.Context, userID int64, months int) (time.Time, error) {
 	if userID <= 0 || (months != 1 && months != 2 && months != 3) { return time.Time{}, errors.New("invalid user id or subscription duration") }
 	var expires time.Time
 	err := ms.db.QueryRow(ctx, `
