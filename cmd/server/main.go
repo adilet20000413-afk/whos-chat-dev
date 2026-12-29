@@ -56,8 +56,11 @@ func main() {
  if err=db.Ping(ctx); err!=nil { log.Fatal(err) }
  token:=os.Getenv("BOT_TOKEN"); secret:=os.Getenv("WEBHOOK_SECRET"); adminID:=os.Getenv("ADMIN_TELEGRAM_ID")
  if token=="" || secret=="" || adminID=="" || adminID=="0" { log.Fatal("BOT_TOKEN, WEBHOOK_SECRET and ADMIN_TELEGRAM_ID are required") }
- migration,err:=os.ReadFile(filepath.Join("migrations","001_init.sql")); if err!=nil { log.Fatalf("read migration: %v",err) }
- if _,err=db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); err!=nil { log.Fatalf("apply migration: %v",err) }
+ for _, migrationName := range []string{"001_init.sql","003_admin_licenses.sql","004_license_payments.sql"} {
+  migration, readErr := os.ReadFile(filepath.Join("migrations",migrationName))
+  if readErr != nil { log.Fatalf("read migration %s: %v",migrationName,readErr) }
+  if _, execErr := db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); execErr != nil { log.Fatalf("apply migration %s: %v",migrationName,execErr) }
+ }
  // Both products share one PostgreSQL database by default. NO ALIBI tables
  // are isolated in their own schema; an explicit URL override remains optional.
  noalibiDB:=strings.TrimSpace(os.Getenv("NOALIBI_DATABASE_URL"))
@@ -251,7 +254,7 @@ func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
  _,err=a.db.Exec(ctx,`UPDATE messages m SET is_deleted=TRUE,deleted_at=COALESCE(m.deleted_at,NOW()) FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);return err
 }
 func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
- if a.adminID==""||a.adminID=="0"||a.token==""{http.Error(w,"admin authentication is not configured",503);return false}
+ if a.adminID==""||a.adminID=="0"||a.token==""{http.Error(w,"authentication is not configured",503);return false}
  initData:=r.Header.Get("X-Telegram-Init-Data");if initData==""{http.Error(w,"Telegram Mini App authentication required",401);return false}
  vals,err:=url.ParseQuery(initData);if err!=nil{http.Error(w,"invalid init data",401);return false}
  hash:=vals.Get("hash");if hash==""{http.Error(w,"missing hash",401);return false};vals.Del("hash")
@@ -261,7 +264,15 @@ func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
  mac:=hmac.New(sha256.New,secret.Sum(nil));mac.Write([]byte(strings.Join(parts,"\n")))
  got,err:=hex.DecodeString(hash);if err!=nil||!hmac.Equal(got,mac.Sum(nil)){http.Error(w,"invalid Telegram signature",401);return false}
  authDate,_:=strconv.ParseInt(vals.Get("auth_date"),10,64);if authDate==0||time.Since(time.Unix(authDate,0))>24*time.Hour||time.Unix(authDate,0).After(time.Now().Add(60*time.Second)){http.Error(w,"expired init data",401);return false}
- var user struct{ID int64 `json:"id"`};if json.Unmarshal([]byte(vals.Get("user")),&user)!=nil||strconv.FormatInt(user.ID,10)!=a.adminID{http.Error(w,"admin only",403);return false}
+ var user struct{ID int64 `json:"id"`};if json.Unmarshal([]byte(vals.Get("user")),&user)!=nil||user.ID<=0{http.Error(w,"invalid Telegram user",401);return false}
+ if strconv.FormatInt(user.ID,10)!=a.adminID {
+  var allowed bool
+  err=a.db.QueryRow(r.Context(),`SELECT
+   EXISTS(SELECT 1 FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW())
+   OR EXISTS(SELECT 1 FROM invited_customers c JOIN archive_entitlements e ON e.customer_user_id=c.telegram_user_id AND e.admin_user_id=c.admin_user_id WHERE c.telegram_user_id=$1 AND e.status='active' AND e.expires_at>NOW())`,user.ID).Scan(&allowed)
+  if err!=nil||!allowed{http.Error(w,"license or archive access required",403);return false}
+ }
+ r.Header.Set("X-Who-Chat-User-ID",strconv.FormatInt(user.ID,10))
  return true
 }
 func (a *App) accounts(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};rows,err:=a.db.Query(r.Context(),`SELECT id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,sharing_enabled FROM business_accounts ORDER BY connected_at DESC LIMIT 3`);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,owner int64;var username,first string;var enabled,canRead,sharing bool;if rows.Scan(&id,&owner,&username,&first,&enabled,&canRead,&sharing)==nil{out=append(out,map[string]any{"id":id,"owner_id":owner,"username":username,"first_name":first,"enabled":enabled,"can_read_messages":canRead,"sharing":sharing})}};writeJSON(w,200,out)}
