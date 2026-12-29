@@ -36,7 +36,7 @@ jobs:
       - run: go mod download
       - name: Validate PostgreSQL migration (idempotent)
         run: |
-          for migration in migrations/001_init.sql migrations/003_admin_licenses.sql migrations/004_license_payments.sql migrations/005_admin_managed_customer_access.sql migrations/006_customer_tariffs.sql; do
+          for migration in migrations/001_init.sql migrations/003_admin_licenses.sql migrations/004_license_payments.sql migrations/005_admin_managed_customer_access.sql migrations/006_customer_tariffs.sql migrations/007_unlimited_paid_customer_seats.sql; do
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
           done
