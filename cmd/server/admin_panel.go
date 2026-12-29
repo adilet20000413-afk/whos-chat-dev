@@ -84,7 +84,6 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
   tx,err:=a.db.Begin(r.Context()); if err!=nil { http.Error(w,"database error",500); return }; defer tx.Rollback(r.Context())
   var adminID int64
   if isRoot { adminID=uid } else {
-   var licensed bool
    err=tx.QueryRow(r.Context(),`SELECT telegram_user_id FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW() FOR UPDATE`,uid).Scan(&adminID)
    if errors.Is(err,pgx.ErrNoRows) { http.Error(w,"Администратордук лицензия активдүү эмес",403); return }
    if err!=nil { http.Error(w,"database error",500); return }
