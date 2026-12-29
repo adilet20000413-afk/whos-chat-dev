@@ -2067,6 +2067,7 @@ func (ms *MessageStore) CompleteReferral(
 
 
 type ArchivedChange struct {
+	EventID      int64
 	ChatTitle    string
 	MessageID    int
 	EventType    string
@@ -2089,7 +2090,7 @@ func (ms *MessageStore) ListArchivedChangesForSubscriber(ctx context.Context, us
 		limit = 50
 	}
 	rows, err := ms.db.Query(ctx, `
-		SELECT c.chat_title, e.message_id, e.event_type, e.text, e.caption,
+		SELECT e.id, c.chat_title, e.message_id, e.event_type, e.text, e.caption,
 		       COALESCE(e.media_type, ''), COALESCE(e.media_file_id, ''),
 		       COALESCE(m.from_username, ''), COALESCE(m.from_name, ''), e.archived_at
 		FROM message_events e
@@ -2102,6 +2103,7 @@ func (ms *MessageStore) ListArchivedChangesForSubscriber(ctx context.Context, us
 		 AND m.chat_id = e.chat_id
 		 AND m.message_id = e.message_id
 		WHERE e.event_type IN ('edited', 'deleted', 'reply_backup')
+		  AND e.access_locked = TRUE
 		  AND e.archived_at >= NOW() - INTERVAL '30 days'
 		ORDER BY e.archived_at ASC, e.id ASC
 		LIMIT $2`, userID, limit)
@@ -2112,7 +2114,7 @@ func (ms *MessageStore) ListArchivedChangesForSubscriber(ctx context.Context, us
 	out := make([]ArchivedChange, 0)
 	for rows.Next() {
 		var item ArchivedChange
-		if err := rows.Scan(&item.ChatTitle, &item.MessageID, &item.EventType,
+		if err := rows.Scan(&item.EventID, &item.ChatTitle, &item.MessageID, &item.EventType,
 			&item.Text, &item.Caption, &item.MediaType, &item.MediaFileID,
 			&item.FromUsername, &item.FromName, &item.ArchivedAt); err != nil {
 			return nil, err
@@ -2120,6 +2122,31 @@ func (ms *MessageStore) ListArchivedChangesForSubscriber(ctx context.Context, us
 		out = append(out, item)
 	}
 	return out, rows.Err()
+}
+
+// MarkLatestArchiveEventLocked marks the newest matching event as hidden until access is granted.
+func (ms *MessageStore) MarkLatestArchiveEventLocked(ctx context.Context, businessConnectionID string, chatID int64, messageID int, eventType string) error {
+	_, err := ms.db.Exec(ctx, `UPDATE message_events SET access_locked = TRUE
+		WHERE id = (SELECT id FROM message_events WHERE business_connection_id = $1 AND chat_id = $2 AND message_id = $3 AND event_type = $4 ORDER BY id DESC LIMIT 1)`,
+		businessConnectionID, chatID, messageID, eventType)
+	return err
+}
+
+// RecordReplyBackupEvent creates an audit event even when the original message snapshot already existed.
+func (ms *MessageStore) RecordReplyBackupEvent(ctx context.Context, businessConnectionID string, chatID int64, messageID int, locked bool) error {
+	_, err := ms.db.Exec(ctx, `
+		INSERT INTO message_events (conversation_id, business_connection_id, chat_id, message_id, event_type, actor_user_id, text, caption, media_type, media_file_id, created_at, archived_at, access_locked)
+		SELECT m.conversation_id, m.business_connection_id, m.chat_id, m.message_id, 'reply_backup', m.from_user_id, m.text, m.caption, m.media_type, m.media_file_id, NOW(), NOW(), $4
+		FROM messages m WHERE m.business_connection_id = $1 AND m.chat_id = $2 AND m.message_id = $3
+	`, businessConnectionID, chatID, messageID, locked)
+	return err
+}
+
+// MarkArchivedEventsDelivered prevents the same locked events being resent on a later grant.
+func (ms *MessageStore) MarkArchivedEventsDelivered(ctx context.Context, eventIDs []int64) error {
+	if len(eventIDs) == 0 { return nil }
+	_, err := ms.db.Exec(ctx, `UPDATE message_events SET access_locked = FALSE WHERE id = ANY($1)`, eventIDs)
+	return err
 }
 
 type SubscriberAccountInfo struct {
