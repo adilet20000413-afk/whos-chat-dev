@@ -154,16 +154,20 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
 
 func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
  tx,err:=a.db.Begin(ctx);if err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо убактылуу иштебей жатат.");return};defer tx.Rollback(ctx)
- var adminID int64
- err=tx.QueryRow(ctx,`UPDATE admin_invites SET uses=uses+1 WHERE token=$1 AND is_active=TRUE AND uses<max_uses AND (expires_at IS NULL OR expires_at>NOW()) RETURNING admin_user_id`,token).Scan(&adminID)
+ var adminID int64;var plan string;var entitlementExpiry *time.Time
+ err=tx.QueryRow(ctx,`UPDATE admin_invites SET uses=uses+1 WHERE token=$1 AND is_active=TRUE AND uses<max_uses AND (expires_at IS NULL OR expires_at>NOW()) RETURNING admin_user_id,plan,entitlement_expires_at`,token).Scan(&adminID,&plan,&entitlementExpiry)
  if err!=nil{a.sendTelegram(m.Chat.ID,"Чакыруу шилтемеси жараксыз же мөөнөтү бүткөн.");return}
  var licensed bool
  err=tx.QueryRow(ctx,`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,adminID).Scan(&licensed)
  if err!=nil||!licensed{a.sendTelegram(m.Chat.ID,"Бул администратордун лицензиясы активдүү эмес.");return}
  _,err=tx.Exec(ctx,`INSERT INTO invited_customers(telegram_user_id,admin_user_id,username,first_name) VALUES($1,$2,$3,$4) ON CONFLICT(telegram_user_id) DO NOTHING`,m.From.ID,adminID,m.From.Username,m.From.FirstName)
  if err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
+ if entitlementExpiry==nil {a.sendTelegram(m.Chat.ID,"Бул чакыруу үчүн тариф мөөнөтү аныкталган жок.");return}
+ _,err=tx.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,expires_at) VALUES($1,$2,$3,'active',0,NOW(),$4) ON CONFLICT(admin_user_id,customer_user_id) DO UPDATE SET plan=EXCLUDED.plan,status='active',expires_at=EXCLUDED.expires_at,approved_at=NOW()`,adminID,m.From.ID,plan,*entitlementExpiry)
+ if err!=nil{a.sendTelegram(m.Chat.ID,"Кардар уруксатын берүүдө ката кетти.");return}
  if err=tx.Commit(ctx);err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
- a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Архивге кирүү үчүн /pay аркылуу 5 000 сомдук бир жылдык уруксатка төлөм өтүнүчүн түзүңүз.")
+ a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Тарифтик уруксатыңыз активдүү.")
+ a.sendTelegram(adminID,fmt.Sprintf("Жаңы кардар чакыруу шилтемеңиз аркылуу катталды: %d. Тариф: %s.",m.From.ID,plan))
 }
 
 func (a *App) sendTelegramPhoto(chatID int64,fileID string) {
@@ -199,3 +203,9 @@ func oneYearFrom(t time.Time) time.Time { return t.AddDate(1,0,0) }
 
 var _ = pgx.ErrNoRows
 var _ = log.Printf
+
+func inviteTokenForPayment(ctx context.Context,a *App,paymentID int64) string {
+ var token string
+ if err:=a.db.QueryRow(ctx,`SELECT COALESCE(invite_token,'') FROM license_payments WHERE id=$1`,paymentID).Scan(&token);err!=nil{return ""}
+ return token
+}
