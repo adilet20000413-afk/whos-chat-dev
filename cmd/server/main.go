@@ -56,7 +56,7 @@ func main() {
  if err=db.Ping(ctx); err!=nil { log.Fatal(err) }
  token:=os.Getenv("BOT_TOKEN"); secret:=os.Getenv("WEBHOOK_SECRET"); adminID:=os.Getenv("ADMIN_TELEGRAM_ID")
  if token=="" || secret=="" || adminID=="" || adminID=="0" { log.Fatal("BOT_TOKEN, WEBHOOK_SECRET and ADMIN_TELEGRAM_ID are required") }
- for _, migrationName := range []string{"001_init.sql","003_admin_licenses.sql","004_license_payments.sql","005_admin_managed_customer_access.sql"} {
+ for _, migrationName := range []string{"001_init.sql","003_admin_licenses.sql","004_license_payments.sql","005_admin_managed_customer_access.sql","006_customer_tariffs.sql","007_unlimited_paid_customer_seats.sql"} {
   migration, readErr := os.ReadFile(filepath.Join("migrations",migrationName))
   if readErr != nil { log.Fatalf("read migration %s: %v",migrationName,readErr) }
   if _, execErr := db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); execErr != nil { log.Fatalf("apply migration %s: %v",migrationName,execErr) }
@@ -93,6 +93,9 @@ func main() {
  mux.HandleFunc("/api/revisions",a.revisions)
  mux.HandleFunc("/api/media",a.media)
  mux.HandleFunc("/api/revision-media",a.revisionMedia)
+ mux.HandleFunc("/api/admin/overview",a.adminPanel)
+ mux.HandleFunc("/api/admin/admins",a.adminPanel)
+ mux.HandleFunc("/api/admin/customer-request",a.adminPanel)
  mux.Handle("/",http.FileServer(http.Dir("web")))
  port:=os.Getenv("PORT"); if port=="" {port="8080"}
  srv:=&http.Server{Addr:":"+port,Handler:securityHeaders(mux),ReadHeaderTimeout:5*time.Second,IdleTimeout:60*time.Second}
@@ -207,7 +210,7 @@ func (a *App) sendTelegram(chatID int64,text string){
 }
 func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)error{
  var accountID,ownerID int64
- err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,m.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID,&ownerID)
+ err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e JOIN service_admins s ON s.telegram_user_id=e.admin_user_id AND s.is_active=TRUE AND s.license_expires_at>NOW() WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,m.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID,&ownerID)
  if err!=nil{return err}
  // Archive reply-accessible protected/disappearing media only when it was sent
  // by the owner of this authorized Business connection. Never capture another
@@ -255,7 +258,7 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  if err!=nil{return err};return tx.Commit(ctx)
 }
 func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
- var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,d.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID);if err!=nil{return err}
+ var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e JOIN service_admins s ON s.telegram_user_id=e.admin_user_id AND s.is_active=TRUE AND s.license_expires_at>NOW() WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,d.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID);if err!=nil{return err}
  _,err=a.db.Exec(ctx,`UPDATE messages m SET is_deleted=TRUE,deleted_at=COALESCE(m.deleted_at,NOW()) FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);return err
 }
 func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
@@ -272,10 +275,8 @@ func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
  var user struct{ID int64 `json:"id"`};if json.Unmarshal([]byte(vals.Get("user")),&user)!=nil||user.ID<=0{http.Error(w,"invalid Telegram user",401);return false}
  if strconv.FormatInt(user.ID,10)!=a.adminID {
   var allowed bool
-  err=a.db.QueryRow(r.Context(),`SELECT
-   EXISTS(SELECT 1 FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW())
-   OR EXISTS(SELECT 1 FROM invited_customers c JOIN archive_entitlements e ON e.customer_user_id=c.telegram_user_id AND e.admin_user_id=c.admin_user_id WHERE c.telegram_user_id=$1 AND e.status='active' AND e.expires_at>NOW())`,user.ID).Scan(&allowed)
-  if err!=nil||!allowed{http.Error(w,"license or archive access required",403);return false}
+  err=a.db.QueryRow(r.Context(),`SELECT EXISTS(SELECT 1 FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW())`,user.ID).Scan(&allowed)
+  if err!=nil||!allowed{http.Error(w,"active administrator license required",403);return false}
  }
  r.Header.Set("X-Who-Chat-User-ID",strconv.FormatInt(user.ID,10))
  return true
@@ -283,14 +284,14 @@ func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
 func mustUserID(r *http.Request) int64 { id,_:=strconv.ParseInt(r.Header.Get("X-Who-Chat-User-ID"),10,64); return id }
 func mustParseID(v string) int64 { id,_:=strconv.ParseInt(v,10,64); return id }
 func (a *App) accounts(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};uid,_:=strconv.ParseInt(r.Header.Get("X-Who-Chat-User-ID"),10,64); rows,err:=a.db.Query(r.Context(),`SELECT id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,sharing_enabled FROM business_accounts b WHERE $1=$2 OR b.admin_user_id=$1 OR b.customer_user_id=$1 OR b.owner_user_id=$1 ORDER BY connected_at DESC LIMIT 300`,uid,mustParseID(a.adminID));if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,owner int64;var username,first string;var enabled,canRead,sharing bool;if rows.Scan(&id,&owner,&username,&first,&enabled,&canRead,&sharing)==nil{out=append(out,map[string]any{"id":id,"owner_id":owner,"username":username,"first_name":first,"enabled":enabled,"can_read_messages":canRead,"sharing":sharing})}};writeJSON(w,200,out)}
-func (a *App) chats(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};aid,err:=strconv.ParseInt(r.URL.Query().Get("account_id"),10,64);if err!=nil{http.Error(w,"invalid account_id",400);return};rows,err:=a.db.Query(r.Context(),`SELECT c.id,c.telegram_chat_id,c.chat_type,c.title,c.username,c.last_message_text,c.last_message_at FROM chats c JOIN business_accounts a ON a.id=c.account_id WHERE c.account_id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.customer_user_id=$2 OR a.owner_user_id=$2) ORDER BY c.last_message_at DESC NULLS LAST LIMIT 300`,aid,mustUserID(r),mustParseID(a.adminID));if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,tid int64;var typ,title,user,last string;var at sql.NullTime;if rows.Scan(&id,&tid,&typ,&title,&user,&last,&at)==nil{var ts any;if at.Valid{ts=at.Time};out=append(out,map[string]any{"id":id,"telegram_chat_id":tid,"type":typ,"title":title,"username":user,"last_message_text":last,"last_at":ts})}};writeJSON(w,200,out)}
-func (a *App) messages(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64);if err!=nil{http.Error(w,"invalid chat_id",400);return};rows,err:=a.db.Query(r.Context(),`SELECT m.id,m.telegram_message_id,m.sender_name,m.direction,m.text,m.media_kind,m.media_file_name,m.sent_at,m.is_deleted FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.customer_user_id=$2 OR a.owner_user_id=$2) ORDER BY m.sent_at ASC LIMIT 1000`,cid,mustUserID(r),mustParseID(a.adminID));if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,mid int64;var sender,dir,body,media,mediaFileName string;var at time.Time;var deleted bool;if rows.Scan(&id,&mid,&sender,&dir,&body,&media,&mediaFileName,&at,&deleted)==nil{out=append(out,map[string]any{"id":id,"telegram_message_id":mid,"sender":sender,"direction":dir,"text":body,"media_kind":media,"media_file_name":mediaFileName,"sent_at":at,"deleted":deleted})}};writeJSON(w,200,out)}
+func (a *App) chats(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};aid,err:=strconv.ParseInt(r.URL.Query().Get("account_id"),10,64);if err!=nil{http.Error(w,"invalid account_id",400);return};rows,err:=a.db.Query(r.Context(),`SELECT c.id,c.telegram_chat_id,c.chat_type,c.title,c.username,c.last_message_text,c.last_message_at FROM chats c JOIN business_accounts a ON a.id=c.account_id WHERE c.account_id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.owner_user_id=$2 OR (a.customer_user_id=$2 AND (EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=a.customer_user_id AND e.admin_user_id=a.admin_user_id AND e.status='active' AND e.expires_at>NOW() AND e.plan='full') OR c.chat_type='private'))) ORDER BY c.last_message_at DESC NULLS LAST LIMIT 300`,aid,mustUserID(r),mustParseID(a.adminID));if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,tid int64;var typ,title,user,last string;var at sql.NullTime;if rows.Scan(&id,&tid,&typ,&title,&user,&last,&at)==nil{var ts any;if at.Valid{ts=at.Time};out=append(out,map[string]any{"id":id,"telegram_chat_id":tid,"type":typ,"title":title,"username":user,"last_message_text":last,"last_at":ts})}};writeJSON(w,200,out)}
+func (a *App) messages(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64);if err!=nil{http.Error(w,"invalid chat_id",400);return};rows,err:=a.db.Query(r.Context(),`SELECT m.id,m.telegram_message_id,m.sender_name,m.direction,m.text,m.media_kind,m.media_file_name,m.sent_at,m.is_deleted FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.owner_user_id=$2 OR (a.customer_user_id=$2 AND (EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=a.customer_user_id AND e.admin_user_id=a.admin_user_id AND e.status='active' AND e.expires_at>NOW() AND e.plan='full') OR c.chat_type='private'))) ORDER BY m.sent_at ASC LIMIT 1000`,cid,mustUserID(r),mustParseID(a.adminID));if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,mid int64;var sender,dir,body,media,mediaFileName string;var at time.Time;var deleted bool;if rows.Scan(&id,&mid,&sender,&dir,&body,&media,&mediaFileName,&at,&deleted)==nil{out=append(out,map[string]any{"id":id,"telegram_message_id":mid,"sender":sender,"direction":dir,"text":body,"media_kind":media,"media_file_name":mediaFileName,"sent_at":at,"deleted":deleted})}};writeJSON(w,200,out)}
 func (a *App) revisions(w http.ResponseWriter,r *http.Request){
  if !a.authorize(w,r){return}
  cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64);if err!=nil{http.Error(w,"invalid chat_id",400);return}
  rows,err:=a.db.Query(r.Context(),`SELECT v.id,v.telegram_message_id,v.sender_name,v.direction,v.text,v.media_kind,v.media_file_id,v.captured_at
  FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id
- WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.customer_user_id=$2 OR a.owner_user_id=$2)
+ WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.owner_user_id=$2 OR (a.customer_user_id=$2 AND (EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=a.customer_user_id AND e.admin_user_id=a.admin_user_id AND e.status='active' AND e.expires_at>NOW() AND e.plan='full') OR c.chat_type='private')))
  ORDER BY v.captured_at ASC LIMIT 2000`,cid,mustUserID(r),mustParseID(a.adminID))
  if err!=nil{http.Error(w,"database error",500);return};defer rows.Close()
  out:=[]map[string]any{}
@@ -305,7 +306,7 @@ func (a *App) media(w http.ResponseWriter,r *http.Request){
  if a.token==""{http.Error(w,"bot token missing",503);return}
  mid,err:=strconv.ParseInt(r.URL.Query().Get("message_id"),10,64);if err!=nil{http.Error(w,"invalid message_id",400);return}
  var fileID,storedMIME,kind string; var storedBytes []byte
- err=a.db.QueryRow(r.Context(),`SELECT m.media_file_id,COALESCE(m.media_mime_type,''),m.media_kind,m.media_bytes FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.customer_user_id=$2 OR a.owner_user_id=$2) AND m.media_file_id<>''`,mid,mustUserID(r),mustParseID(a.adminID)).Scan(&fileID,&storedMIME,&kind,&storedBytes)
+ err=a.db.QueryRow(r.Context(),`SELECT m.media_file_id,COALESCE(m.media_mime_type,''),m.media_kind,m.media_bytes FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.owner_user_id=$2 OR (a.customer_user_id=$2 AND (EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=a.customer_user_id AND e.admin_user_id=a.admin_user_id AND e.status='active' AND e.expires_at>NOW() AND e.plan='full') OR c.chat_type='private'))) AND m.media_file_id<>''`,mid,mustUserID(r),mustParseID(a.adminID)).Scan(&fileID,&storedMIME,&kind,&storedBytes)
  if err!=nil{http.Error(w,"media not found",404);return}
  data:=storedBytes
  mimeType:=mediaContentType(storedMIME,kind)
@@ -348,7 +349,7 @@ func (a *App) revisionMedia(w http.ResponseWriter,r *http.Request){
  if !a.authorize(w,r){return}
  rid,err:=strconv.ParseInt(r.URL.Query().Get("revision_id"),10,64);if err!=nil{http.Error(w,"invalid revision_id",400);return}
  var fileID,mime,kind string;var data []byte
- err=a.db.QueryRow(r.Context(),`SELECT v.media_file_id,COALESCE(v.media_mime_type,''),v.media_kind,v.media_bytes FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE v.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.customer_user_id=$2 OR a.owner_user_id=$2) AND v.media_file_id<>''`,rid,mustUserID(r),mustParseID(a.adminID)).Scan(&fileID,&mime,&kind,&data)
+ err=a.db.QueryRow(r.Context(),`SELECT v.media_file_id,COALESCE(v.media_mime_type,''),v.media_kind,v.media_bytes FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE v.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND ($2=$3 OR a.admin_user_id=$2 OR a.owner_user_id=$2 OR (a.customer_user_id=$2 AND (EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=a.customer_user_id AND e.admin_user_id=a.admin_user_id AND e.status='active' AND e.expires_at>NOW() AND e.plan='full') OR c.chat_type='private'))) AND v.media_file_id<>''`,rid,mustUserID(r),mustParseID(a.adminID)).Scan(&fileID,&mime,&kind,&data)
  if err!=nil{http.Error(w,"revision media not found",404);return}
  if len(data)==0 {var detected string;var downloadErr error;data,detected,downloadErr=a.downloadTelegramMedia(r.Context(),fileID);if downloadErr!=nil{http.Error(w,"archived revision media unavailable",502);return};mime=mediaContentType(firstNonEmpty(detected,mime),kind)}
  serveMediaContent(w,r,data,mediaContentType(mime,kind),kind)
