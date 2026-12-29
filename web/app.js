@@ -6,7 +6,32 @@ async function api(path){const r=await fetch(path,{headers});if(!r.ok){if(r.stat
 function node(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
 async function loadAccounts(){try{const rows=await api("/api/accounts");$("accountList").replaceChildren();if(!rows.length){$("accountList").append(node("div","empty","Пока нет подключённых аккаунтов. Владелец должен подключить Telegram Business и отправить боту /share."));return}rows.forEach(a=>{const item=node("button","account");item.type="button";item.append(node("strong","",a.first_name||("Аккаунт "+a.id)),node("small","",a.username?"@"+a.username:"Telegram ID: "+a.owner_id),node("span",a.sharing?"status on":"status",a.sharing?"Доступ разрешён":"Ожидается согласие владельца"));item.onclick=()=>loadChats(a);$("accountList").append(item)})}catch(e){$("accountList").replaceChildren(node("div","empty",e.message))}}
 async function loadChats(a){currentAccount=a;$("accountTitle").textContent=a.first_name||"Чаты";try{currentChats=await api("/api/chats?account_id="+a.id);renderChats(currentChats);show("chatsView","Аккаунт")}catch(e){$("chatList").replaceChildren(node("div","empty",e.message));show("chatsView","Аккаунт")}}
-function renderChats(rows){$("chatList").replaceChildren();if(!rows.length){$("chatList").append(node("div","empty","Разрешённых чатов пока нет."));return}rows.forEach(c=>{const item=node("button","chat");item.type="button";item.append(node("span","avatar",(c.title||c.username||"?").trim().slice(0,1).toUpperCase()));const body=node("span","chatbody");body.append(node("strong","",c.title||c.username||"Чат"),node("small","",c.last_message_text||c.type||""));item.append(body,node("small","time",c.last_at?new Date(c.last_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):""));item.onclick=()=>loadMessages(c);$("chatList").append(item)})}
+let chatFilter="all";
+function renderChats(rows){
+ const host=$("chatList");host.replaceChildren();
+ if(!rows.length){host.append(node("div","empty","Чатов пока нет. Telegram Business API показывает только те диалоги, из которых боту поступили доступные обновления."));return}
+ const filters=node("div","chatFilters");
+ [["all","Все"],["private","Личные"],["group","Группы"],["channel","Каналы"]].forEach(([value,label])=>{const b=node("button",chatFilter===value?"chatFilter active":"chatFilter",label+" · "+rows.filter(x=>value==="all"||x.kind===value).length);b.type="button";b.onclick=()=>{chatFilter=value;renderChats(rows)};filters.append(b)});
+ host.append(filters);
+ const shown=rows.filter(x=>chatFilter==="all"||x.kind===chatFilter);
+ if(!shown.length){host.append(node("div","empty","Бул бөлүмдө азырынча катталган чат жок."));return}
+ const sections=[["private","Жеке чаттар","message-circle"],["group","Группалар","users"],["channel","Каналдар","radio-tower"]];
+ sections.forEach(([kind,label])=>{
+  const list=shown.filter(x=>x.kind===kind);if(!list.length)return;
+  const heading=node("div","chatSectionTitle",label+" · "+list.length);host.append(heading);
+  list.forEach(c=>{
+   const item=node("div","chatItem");
+   const open=node("button","chat chatOpen");open.type="button";
+   open.append(node("span","avatar",(c.title||c.username||"?").trim().slice(0,1).toUpperCase()));
+   const body=node("span","chatbody");body.append(node("strong","",c.title||c.username||"Чат"),node("small","",c.last_message_text||label));
+   open.append(body,node("small","time",c.last_at?new Date(c.last_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):""));
+   open.onclick=()=>loadMessages(c);item.append(open);
+   const link=node("a","chatLink",c.link?"↗ Telegram'да ачуу":"Шилтеме жок");
+   if(c.link){link.href=c.link;link.target="_blank";link.rel="noopener noreferrer"}else{link.classList.add("disabled");link.title="Жабык чат же username жок"}
+   item.append(link);host.append(item);
+  });
+ });
+}
 async function loadMedia(messageId,element,kind,revision=false){
  try{
   const response=await fetch(revision?"/api/revision-media?revision_id="+encodeURIComponent(messageId):"/api/media?message_id="+encodeURIComponent(messageId),{headers});
