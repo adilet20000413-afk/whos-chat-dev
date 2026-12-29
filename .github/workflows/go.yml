@@ -1,7 +1,7 @@
 name: Go build
 on:
   push:
-    branches: ["main", "master", "feature/noalibi-miniapp-integration", "fix/start-webhook-embedded-noalibi", "feature/admin-licenses-invites-access", "feature/admin-billing-miniapp"]
+    branches: ["main", "master", "feature/noalibi-miniapp-integration", "fix/start-webhook-embedded-noalibi", "fix/critical-audit-remediation", "feature/admin-licenses-invites-access", "feature/admin-billing-miniapp"]
   pull_request:
     branches: ["main", "master", "fix/start-webhook-embedded-noalibi"]
 jobs:
