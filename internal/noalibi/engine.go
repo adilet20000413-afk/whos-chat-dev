@@ -140,7 +140,37 @@ func (e *Engine) NotifySubscriberArchive(ctx context.Context, userID int64) erro
 		return nil
 	}
 	sendNotification(ctx, e.bot, userID, fmt.Sprintf(
-			"🗂 <b>%s</b>\n<b>Чат:</b> %s\n<b>От:</b> %s\n<b>Сообщение #%d:</b>\n<blockquote>%s</blockquote>",
+		"✅ <b>Доступ активирован.</b> Найдено сохранённых событий за последние 30 дней: <b>%d</b>. Ниже отправляю содержимое.",
+		len(changes),
+	))
+	deliveredEventIDs := make([]int64, 0, len(changes))
+	for _, item := range changes {
+		sender := item.FromUsername
+		if sender != "" {
+			sender = "@" + sender
+		} else if item.FromName != "" {
+			sender = item.FromName
+		} else {
+			sender = "Собеседник"
+		}
+		action := "изменено"
+		if item.EventType == "deleted" {
+			action = "удалено"
+		} else if item.EventType == "reply_backup" {
+			action = "сохранено по ответу"
+		}
+		content := item.Text
+		if content == "" {
+			content = item.Caption
+		}
+		if content == "" && item.MediaType != "" {
+			content = "Медиа: " + mediaTypeLabel(item.MediaType)
+		}
+		if content == "" {
+			content = "Содержимое недоступно"
+		}
+		sendNotification(ctx, e.bot, userID, fmt.Sprintf(
+			"🗂 <b>%s</b>\\n<b>Чат:</b> %s\\n<b>От:</b> %s\\n<b>Сообщение #%d:</b>\\n<blockquote>%s</blockquote>",
 			action, escapeHTML(item.ChatTitle), escapeHTML(sender), item.MessageID, escapeHTML(content),
 		))
 		if item.MediaType != "" && item.MediaFileID != "" {
