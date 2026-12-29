@@ -19,3 +19,15 @@ func TestOneYearFrom(t *testing.T) {
  want:=time.Date(2027,12,29,12,0,0,0,time.UTC)
  if !got.Equal(want){t.Fatalf("oneYearFrom() = %v, want %v",got,want)}
 }
+
+func TestCustomerTariffAmount(t *testing.T) {
+ tests:=[]struct{plan string;count,want int}{
+  {"private",1,1000},{"private",3,3000},{"full",1,2000},{"full",3,6000},
+ }
+ for _,tt:=range tests {got,err:=customerTariffAmount(tt.plan,tt.count);if err!=nil{t.Fatalf("%s/%d: %v",tt.plan,tt.count,err)};if got!=tt.want{t.Fatalf("%s/%d = %d, want %d",tt.plan,tt.count,got,tt.want)}}
+}
+func TestCustomerTariffAmountRejectsInvalidInput(t *testing.T) {
+ for _,tt:=range []struct{plan string;count int}{{"private",0},{"full",101},{"other",1}} {
+  if _,err:=customerTariffAmount(tt.plan,tt.count);err==nil{t.Fatalf("expected error for %s/%d",tt.plan,tt.count)}
+ }
+}
