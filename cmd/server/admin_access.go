@@ -79,14 +79,7 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   if len(lines)==0{lines=append(lines,"Кардар жок.")}
   a.sendTelegram(m.Chat.ID,strings.Join(lines,"\\n"));return true
  case "/invite":
-  var active bool
-  err:=a.db.QueryRow(ctx,`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,m.From.ID).Scan(&active)
-  if err!=nil||!active{a.sendTelegram(m.Chat.ID,"Чакыруу шилтемесин алуу үчүн активдүү бир жылдык лицензия керек.");return true}
-  token,err:=randomInviteToken();if err!=nil{a.sendTelegram(m.Chat.ID,"Шилтеме түзүлбөй калды.");return true}
-  _,err=a.db.Exec(ctx,`INSERT INTO admin_invites(token,admin_user_id,max_uses,expires_at) VALUES($1,$2,100000,NOW()+INTERVAL '1 year')`,token,m.From.ID)
-  if err!=nil{a.sendTelegram(m.Chat.ID,"Шилтеме сакталбай калды.");return true}
-  username,err:=a.botUsername(ctx);if err!=nil{a.sendTelegram(m.Chat.ID,"Боттун username'ин алуу мүмкүн болгон жок.");return true}
-  a.sendTelegram(m.Chat.ID,"Сиздин жеке чакыруу шилтемеңиз:\nhttps://t.me/"+username+"?start="+token);return true
+  a.sendTelegram(m.Chat.ID,"Чакыруу шилтемеси тарифтик өтүнүч бекитилгенден кийин автоматтык берилет. Mini App'тагы «Управление» бөлүмүнөн тарифти жана кардар санын тандап өтүнүч жөнөтүңүз.");return true
  case "/customer_enable","/customer_disable":
   if len(fields)!=2 {a.sendTelegram(m.Chat.ID,"Колдонуу: /customer_enable TELEGRAM_ID же /customer_disable TELEGRAM_ID");return true}
   var customerID int64
@@ -160,6 +153,10 @@ func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
  var licensed bool
  err=tx.QueryRow(ctx,`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,adminID).Scan(&licensed)
  if err!=nil||!licensed{a.sendTelegram(m.Chat.ID,"Бул администратордун лицензиясы активдүү эмес.");return}
+ var existingAdmin int64
+ existingErr:=tx.QueryRow(ctx,`SELECT admin_user_id FROM invited_customers WHERE telegram_user_id=$1`,m.From.ID).Scan(&existingAdmin)
+ if existingErr==nil && existingAdmin!=adminID {a.sendTelegram(m.Chat.ID,"Сиз башка администратордун шилтемеси аркылуу катталгансыз.");return}
+ if existingErr!=nil && existingErr!=pgx.ErrNoRows {a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
  _,err=tx.Exec(ctx,`INSERT INTO invited_customers(telegram_user_id,admin_user_id,username,first_name) VALUES($1,$2,$3,$4) ON CONFLICT(telegram_user_id) DO NOTHING`,m.From.ID,adminID,m.From.Username,m.From.FirstName)
  if err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
  if entitlementExpiry==nil {a.sendTelegram(m.Chat.ID,"Бул чакыруу үчүн тариф мөөнөтү аныкталган жок.");return}
