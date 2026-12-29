@@ -21,7 +21,7 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
  if len(m.Photo)>0 && strings.TrimSpace(m.Text)=="" {
   var paymentID int64
   err:=a.db.QueryRow(ctx,`UPDATE license_payments SET receipt_file_id=$2 WHERE payer_user_id=$1 AND status='pending' RETURNING id`,m.From.ID,m.Photo[len(m.Photo)-1].FileID).Scan(&paymentID)
-  if err==nil { a.sendTelegram(m.Chat.ID,fmt.Sprintf("Чек төлөм өтүнүчүнө №%d тиркелди. Ырастоону күтүңүз.",paymentID)); a.sendTelegram(mustParseID(a.adminID),fmt.Sprintf("Жаңы төлөм чеги: №%d. Текшерип, /approve %d же /reject %d колдонуңуз.",paymentID,paymentID,paymentID)); return true }
+  if err==nil { a.sendTelegram(m.Chat.ID,fmt.Sprintf("Чек төлөм өтүнүчүнө №%d тиркелди. Ырастоону күтүңүз.",paymentID)); a.sendTelegram(mustParseID(a.adminID),fmt.Sprintf("Жаңы төлөм чеги: №%d. Текшерип, /approve %d же /reject %d колдонуңуз.",paymentID,paymentID,paymentID)); a.sendTelegramPhoto(mustParseID(a.adminID),m.Photo[len(m.Photo)-1].FileID); return true }
  }
  if strings.TrimSpace(m.Text)=="" { return false }
  fields:=strings.Fields(m.Text); if len(fields)==0{return false}
@@ -136,6 +136,16 @@ func (a *App) activateInvite(ctx context.Context,m TGMessage,token string) {
  if err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
  if err=tx.Commit(ctx);err!=nil{a.sendTelegram(m.Chat.ID,"Каттоо ишке ашкан жок.");return}
  a.sendTelegram(m.Chat.ID,"Сиз WHO'S CHAT кардары катары катталдыңыз. Архивге кирүү үчүн /pay аркылуу 5 000 сомдук бир жылдык уруксатка төлөм өтүнүчүн түзүңүз.")
+}
+
+func (a *App) sendTelegramPhoto(chatID int64,fileID string) {
+ body,err:=json.Marshal(map[string]any{"chat_id":chatID,"photo":fileID})
+ if err!=nil{return}
+ req,err:=http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+a.token+"/sendPhoto",strings.NewReader(string(body)));if err!=nil{return}
+ req.Header.Set("Content-Type","application/json")
+ resp,err:=(&http.Client{Timeout:10*time.Second}).Do(req);if err!=nil{log.Printf("forward payment receipt: %v",err);return};defer resp.Body.Close()
+ var result struct{OK bool `json:"ok"`;Description string `json:"description"`}
+ if json.NewDecoder(resp.Body).Decode(&result)!=nil||!result.OK{log.Printf("forward payment receipt failed: %s",result.Description)}
 }
 
 func setPersonalMiniAppMenu(token,miniURL string,userID int64) error {
