@@ -4,6 +4,8 @@ import (
  "encoding/json"
  "fmt"
  "net/http"
+ "os"
+ "log"
  "strconv"
  "strings"
  "time"
@@ -56,7 +58,7 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
    _,err:=a.db.Exec(r.Context(),`INSERT INTO service_admins(telegram_user_id,is_active) VALUES($1,TRUE) ON CONFLICT(telegram_user_id) DO UPDATE SET is_active=TRUE`,in.TelegramUserID)
    if err!=nil {http.Error(w,"database error",500);return}
    a.sendTelegram(in.TelegramUserID,"Сиз WHO'S CHAT администратору болуп кошулдуңуз. Лицензия алуу үчүн /license жазыңыз.")
-   if miniURL:=strings.TrimSpace(getenv("MINI_APP_URL"));strings.HasPrefix(miniURL,"https://"){if err:=setPersonalMiniAppMenu(a.token,miniURL,in.TelegramUserID);err!=nil{httpLogf("set admin Mini App menu: %v",err)}}
+   if miniURL:=strings.TrimSpace(os.Getenv("MINI_APP_URL"));strings.HasPrefix(miniURL,"https://"){if err:=setPersonalMiniAppMenu(a.token,miniURL,in.TelegramUserID);err!=nil{log.Printf("set admin Mini App menu: %v",err)}}
    writeJSON(w,200,map[string]any{"ok":true});return
   }
   id,err:=strconv.ParseInt(r.URL.Query().Get("telegram_user_id"),10,64)
