@@ -153,8 +153,10 @@ func (e *Engine) NotifySubscriberArchive(ctx context.Context, userID int64) erro
 		} else {
 			sender = "Собеседник"
 		}
-		action := "изменено"
-		if item.EventType == "deleted" {
+		action := "после изменения"
+		if item.EventType == "edited_before" {
+			action = "до изменения"
+		} else if item.EventType == "deleted" {
 			action = "удалено"
 		} else if item.EventType == "reply_backup" {
 			action = "сохранено по ответу"
