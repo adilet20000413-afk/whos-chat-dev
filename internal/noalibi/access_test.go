@@ -26,3 +26,20 @@ func TestMainMenuHasOnlyTwoRequiredActions(t *testing.T) {
 		t.Fatal("second main-menu action must be 🎬 Демонстрация работы бота")
 	}
 }
+
+func TestValidWebUITokenRejectsExamplesAndWeakValues(t *testing.T) {
+	for _, token := range []string{
+		"",
+		"short-secret",
+		"replace_with_a_random_secret_at_least_32_characters",
+		"change_me_web_token_12345678901234567890",
+		"your_secret_123456789012345678901234567890",
+	} {
+		if validWebUIToken(token) {
+			t.Errorf("placeholder or weak web token accepted: %q", token)
+		}
+	}
+	if !validWebUIToken("f09be762cfa6400bbbd4e8a7d44fc8e12d7721a8c36d5c99") {
+		t.Fatal("random 48-character secret rejected")
+	}
+}
