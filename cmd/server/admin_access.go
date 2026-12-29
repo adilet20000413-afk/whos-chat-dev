@@ -121,20 +121,30 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
    return true
   }
   tx,err:=a.db.Begin(ctx);if err!=nil{a.sendTelegram(m.Chat.ID,"Базага туташуу катасы.");return true};defer tx.Rollback(ctx)
-  var payer,adminID int64;var customerID *int64;var purpose string
-  err=tx.QueryRow(ctx,`SELECT payer_user_id,admin_user_id,customer_user_id,purpose FROM license_payments WHERE id=$1 AND status='pending' FOR UPDATE`,id).Scan(&payer,&adminID,&customerID,&purpose)
+  var payer,adminID int64;var customerID *int64;var purpose,requestedPlan string;var requestedCount int
+  err=tx.QueryRow(ctx,`SELECT payer_user_id,admin_user_id,customer_user_id,purpose,COALESCE(requested_plan,''),COALESCE(requested_customer_count,0) FROM license_payments WHERE id=$1 AND status='pending' FOR UPDATE`,id).Scan(&payer,&adminID,&customerID,&purpose,&requestedPlan,&requestedCount)
   if err!=nil{a.sendTelegram(m.Chat.ID,"Өтүнүч табылган жок же мурда каралган.");return true}
   expiry:=oneYearFrom(time.Now())
   if purpose=="admin_license" {
    _,err=tx.Exec(ctx,`UPDATE service_admins SET license_expires_at=GREATEST(COALESCE(license_expires_at,NOW()),NOW())+INTERVAL '1 year',license_paid_at=NOW(),is_active=TRUE WHERE telegram_user_id=$1`,adminID)
    if err==nil { _,err=tx.Exec(ctx,`UPDATE archive_entitlements SET expires_at=(SELECT license_expires_at FROM service_admins WHERE telegram_user_id=$1) WHERE admin_user_id=$1 AND status='active'`,adminID) }
+  } else if purpose=="customer_access" && requestedCount>0 && (requestedPlan=="private"||requestedPlan=="full") {
+   token,tokenErr:=randomInviteToken();if tokenErr!=nil{err=tokenErr}else{
+    _,err=tx.Exec(ctx,`INSERT INTO admin_invites(token,admin_user_id,max_uses,expires_at,plan,entitlement_expires_at,payment_id) VALUES($1,$2,$3,NOW()+INTERVAL '30 days',$4,NOW()+INTERVAL '30 days',$5)`,token,adminID,requestedCount,requestedPlan,id)
+    if err==nil {_,err=tx.Exec(ctx,`UPDATE license_payments SET invite_token=$2 WHERE id=$1`,id,token)}
+   }
   } else if customerID!=nil {
    _,err=tx.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,approved_by,expires_at) VALUES($1,$2,'full','active',5000,NOW(),$3,$4)`,adminID,*customerID,m.From.ID,expiry)
-  } else {err=fmt.Errorf("customer ID missing")}
+  } else {err=fmt.Errorf("customer request details missing")}
   if err==nil {_,err=tx.Exec(ctx,`UPDATE license_payments SET status='approved',reviewed_at=NOW(),reviewed_by=$2,license_expires_at=$3 WHERE id=$1`,id,m.From.ID,expiry)}
   if err==nil {err=tx.Commit(ctx)}
   if err!=nil{a.sendTelegram(m.Chat.ID,"Төлөмдү бекитүү ишке ашкан жок.");return true}
-  a.sendTelegram(m.Chat.ID,fmt.Sprintf("Төлөм №%d бекитилди. Лицензия 1 жылга активдешти.",id));a.sendTelegram(payer,fmt.Sprintf("Төлөм №%d ырасталды. WHO'S CHAT уруксатыңыз активдүү.",id));return true
+  a.sendTelegram(m.Chat.ID,fmt.Sprintf("Төлөм №%d бекитилди.",id))
+  if purpose=="customer_access" {
+   username,nameErr:=a.botUsername(ctx)
+   if nameErr==nil {a.sendTelegram(payer,fmt.Sprintf("Төлөм №%d бекитилди. %d кардар үчүн жеке чакыруу шилтемеңиз (30 күн): https://t.me/%s?start=%s",id,requestedCount,username,inviteTokenForPayment(ctx,a,id)))}
+  } else {a.sendTelegram(payer,fmt.Sprintf("Төлөм №%d ырасталды. WHO'S CHAT лицензияңыз активдүү.",id))}
+  return true
  case "/start":
   if len(fields)>1 {a.activateInvite(ctx,m,fields[1]);return true}
   return false
