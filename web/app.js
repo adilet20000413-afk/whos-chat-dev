@@ -69,9 +69,7 @@ async function loadAdminPanel(){
   const data=await api("/api/admin/overview");$("adminNav").classList.remove("hidden");host.replaceChildren();
   if(data.role==="root"){
    const summary=sectionTitle("Администраторы","Всего: "+data.admin_count+" · Ожидают оплаты: "+data.pending_payments);
-   const idInput=node("input","");idInput.type="number";idInput.placeholder="Telegram ID нового админа";
-   const add=node("button","primary","Добавить админа");add.onclick=async()=>{try{await adminPost("/api/admin/admins",{telegram_user_id:Number(idInput.value)});await loadAdminPanel()}catch(e){alert(e.message)}};
-   summary.append(idInput,add);host.append(summary);
+   summary.append(node("p","admin-muted","Новых администраторов вы добавляете через Telegram-бота командой /admin_add TELEGRAM_ID."));host.append(summary);
    const list=sectionTitle("Список админов","");
    if(!data.admins.length)list.append(node("div","empty","Администраторов пока нет."));
    data.admins.forEach(a=>{const item=node("div","admin-row");const info=node("div","admin-row-info");info.append(node("strong","",a.first_name||("ID "+a.telegram_user_id)),node("small","", "ID "+a.telegram_user_id+" · клиентов: "+a.customers+" · лицензия до "+new Date(a.license_expires_at).toLocaleDateString()));const remove=node("button","danger","Отключить");remove.onclick=async()=>{if(!confirm("Отключить этого администратора?"))return;try{await adminPost("/api/admin/admins?telegram_user_id="+a.telegram_user_id,null,"DELETE");await loadAdminPanel()}catch(e){alert(e.message)}};item.append(info,remove);list.append(item)});
