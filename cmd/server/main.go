@@ -186,10 +186,10 @@ func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
   if count>=3 { return ErrBusinessAccountLimit }
  }
  _,err=tx.Exec(ctx,`INSERT INTO business_accounts(connection_id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,can_reply,sharing_enabled,customer_user_id,admin_user_id)
- VALUES($1,$2,$3,$4,$5,$6,$7,$5 AND $6,
+ VALUES($1,$2,$3,$4,$5,$6,$7,FALSE,
   (SELECT c.telegram_user_id FROM invited_customers c WHERE c.telegram_user_id=$2 LIMIT 1),
   (SELECT c.admin_user_id FROM invited_customers c WHERE c.telegram_user_id=$2 LIMIT 1))
- ON CONFLICT(connection_id) DO UPDATE SET owner_user_id=EXCLUDED.owner_user_id,owner_username=EXCLUDED.owner_username,owner_first_name=EXCLUDED.owner_first_name,is_enabled=EXCLUDED.is_enabled,can_read_messages=EXCLUDED.can_read_messages,can_reply=EXCLUDED.can_reply,sharing_enabled=(EXCLUDED.is_enabled AND EXCLUDED.can_read_messages),customer_user_id=EXCLUDED.customer_user_id,admin_user_id=EXCLUDED.admin_user_id,updated_at=NOW()`,
+ ON CONFLICT(connection_id) DO UPDATE SET owner_user_id=EXCLUDED.owner_user_id,owner_username=EXCLUDED.owner_username,owner_first_name=EXCLUDED.owner_first_name,is_enabled=EXCLUDED.is_enabled,can_read_messages=EXCLUDED.can_read_messages,can_reply=EXCLUDED.can_reply,sharing_enabled=(EXCLUDED.is_enabled AND EXCLUDED.can_read_messages AND business_accounts.sharing_enabled),customer_user_id=EXCLUDED.customer_user_id,admin_user_id=EXCLUDED.admin_user_id,updated_at=NOW()`,
  c.ID,c.User.ID,c.User.Username,c.User.FirstName,c.IsEnabled,c.Rights.CanReadMessages,c.Rights.CanReply)
  if err!=nil{return err}; return tx.Commit(ctx)
 }
@@ -215,7 +215,7 @@ func (a *App) sendTelegram(chatID int64,text string){
 }
 func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)error{
  var accountID,ownerID int64
- err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e JOIN service_admins s ON s.telegram_user_id=e.admin_user_id AND s.is_active=TRUE AND s.license_expires_at>NOW() WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,m.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID,&ownerID)
+ err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM service_admins sa WHERE sa.telegram_user_id=business_accounts.owner_user_id AND sa.is_active=TRUE AND sa.license_expires_at>NOW()) OR EXISTS(SELECT 1 FROM archive_entitlements e) JOIN service_admins s ON s.telegram_user_id=e.admin_user_id AND s.is_active=TRUE AND s.license_expires_at>NOW() WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,m.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID,&ownerID)
  if err!=nil{return err}
  // Archive reply-accessible protected/disappearing media only when it was sent
  // by the owner of this authorized Business connection. Never capture another
@@ -263,28 +263,71 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  if err!=nil{return err};return tx.Commit(ctx)
 }
 func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
- var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e JOIN service_admins s ON s.telegram_user_id=e.admin_user_id AND s.is_active=TRUE AND s.license_expires_at>NOW() WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,d.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID);if err!=nil{return err}
+ var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM service_admins sa WHERE sa.telegram_user_id=business_accounts.owner_user_id AND sa.is_active=TRUE AND sa.license_expires_at>NOW()) OR EXISTS(SELECT 1 FROM archive_entitlements e) JOIN service_admins s ON s.telegram_user_id=e.admin_user_id AND s.is_active=TRUE AND s.license_expires_at>NOW() WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,d.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID);if err!=nil{return err}
  _,err=a.db.Exec(ctx,`UPDATE messages m SET is_deleted=TRUE,deleted_at=COALESCE(m.deleted_at,NOW()) FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);return err
 }
-func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
- if a.adminID==""||a.adminID=="0"||a.token==""{http.Error(w,"authentication is not configured",503);return false}
- initData:=r.Header.Get("X-Telegram-Init-Data");if initData==""{http.Error(w,"Telegram Mini App authentication required",401);return false}
- vals,err:=url.ParseQuery(initData);if err!=nil{http.Error(w,"invalid init data",401);return false}
- hash:=vals.Get("hash");if hash==""{http.Error(w,"missing hash",401);return false};vals.Del("hash")
- keys:=make([]string,0,len(vals));for k:=range vals{keys=append(keys,k)};sort.Strings(keys)
- parts:=make([]string,0,len(keys));for _,k:=range keys{parts=append(parts,k+"="+vals.Get(k))}
- secret:=hmac.New(sha256.New,[]byte("WebAppData"));secret.Write([]byte(a.token))
- mac:=hmac.New(sha256.New,secret.Sum(nil));mac.Write([]byte(strings.Join(parts,"\n")))
- got,err:=hex.DecodeString(hash);if err!=nil||!hmac.Equal(got,mac.Sum(nil)){http.Error(w,"invalid Telegram signature",401);return false}
- authDate,_:=strconv.ParseInt(vals.Get("auth_date"),10,64);if authDate==0||time.Since(time.Unix(authDate,0))>24*time.Hour||time.Unix(authDate,0).After(time.Now().Add(60*time.Second)){http.Error(w,"expired init data",401);return false}
- var user struct{ID int64 `json:"id"`};if json.Unmarshal([]byte(vals.Get("user")),&user)!=nil||user.ID<=0{http.Error(w,"invalid Telegram user",401);return false}
- if strconv.FormatInt(user.ID,10)!=a.adminID {
-  var allowed bool
-  err=a.db.QueryRow(r.Context(),`SELECT EXISTS(SELECT 1 FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW())`,user.ID).Scan(&allowed)
-  if err!=nil||!allowed{http.Error(w,"active administrator license required",403);return false}
- }
- r.Header.Set("X-Who-Chat-User-ID",strconv.FormatInt(user.ID,10))
- return true
+func (a *App) authorize(w http.ResponseWriter, r *http.Request) bool {
+	if a.adminID == "" || a.adminID == "0" || a.token == "" {
+		http.Error(w, "authentication is not configured", http.StatusServiceUnavailable)
+		return false
+	}
+	initData := r.Header.Get("X-Telegram-Init-Data")
+	if initData == "" {
+		http.Error(w, "Telegram Mini App authentication required", http.StatusUnauthorized)
+		return false
+	}
+	values, err := url.ParseQuery(initData)
+	if err != nil || !validTelegramInitDataSignature(values, a.token) {
+		http.Error(w, "invalid Telegram signature", http.StatusUnauthorized)
+		return false
+	}
+	authDate, _ := strconv.ParseInt(values.Get("auth_date"), 10, 64)
+	authTime := time.Unix(authDate, 0)
+	if authDate <= 0 || time.Since(authTime) > 15*time.Minute || authTime.After(time.Now().Add(60*time.Second)) {
+		http.Error(w, "expired init data", http.StatusUnauthorized)
+		return false
+	}
+	var user struct { ID int64 `json:"id"` }
+	if json.Unmarshal([]byte(values.Get("user")), &user) != nil || user.ID <= 0 {
+		http.Error(w, "invalid Telegram user", http.StatusUnauthorized)
+		return false
+	}
+	if strconv.FormatInt(user.ID, 10) != a.adminID {
+		var allowed bool
+		err = a.db.QueryRow(r.Context(), "SELECT EXISTS (SELECT 1 FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW()) OR EXISTS (SELECT 1 FROM archive_entitlements e JOIN service_admins s ON s.telegram_user_id=e.admin_user_id WHERE e.customer_user_id=$1 AND e.status='active' AND e.expires_at>NOW() AND s.is_active=TRUE AND s.license_expires_at>NOW())", user.ID).Scan(&allowed)
+		if err != nil || !allowed {
+			http.Error(w, "active archive entitlement or administrator license required", http.StatusForbidden)
+			return false
+		}
+	}
+	r.Header.Set("X-Who-Chat-User-ID", strconv.FormatInt(user.ID, 10))
+	return true
+}
+
+// Telegram Web Apps signature: secret_key = HMAC_SHA256(key="WebAppData", message=bot_token),
+// then HMAC the sorted data-check-string with that secret key.
+func validTelegramInitDataSignature(values url.Values, botToken string) bool {
+	hash := values.Get("hash")
+	if hash == "" || strings.TrimSpace(botToken) == "" {
+		return false
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		if key != "hash" {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, key+"="+values.Get(key))
+	}
+	secret := hmac.New(sha256.New, []byte("WebAppData"))
+	_, _ = secret.Write([]byte(botToken))
+	mac := hmac.New(sha256.New, secret.Sum(nil))
+	_, _ = mac.Write([]byte(strings.Join(parts, "\n")))
+	got, err := hex.DecodeString(hash)
+	return err == nil && hmac.Equal(got, mac.Sum(nil))
 }
 func mustUserID(r *http.Request) int64 { id,_:=strconv.ParseInt(r.Header.Get("X-Who-Chat-User-ID"),10,64); return id }
 func mustParseID(v string) int64 { id,_:=strconv.ParseInt(v,10,64); return id }
