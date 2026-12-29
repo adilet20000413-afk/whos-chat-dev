@@ -112,7 +112,10 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
    RETURNING expires_at`,adminID,in.TelegramUserID,uid,in.Months).Scan(&expires)
   if err!=nil { http.Error(w,"Архив укугун активдештирүүдө ката кетти",500); return }
   if err=tx.Commit(r.Context()); err!=nil { http.Error(w,"database commit failed",500); return }
-  a.sendTelegram(in.TelegramUserID,fmt.Sprintf("✅ WHO'S CHAT архивине кирүү укугуңуз %d айга активдешти. Мөөнөтү: %s. Эми @WhosChatBot ботун Telegram Business аккаунтуңузга кошуп, уруксаттарды бериңиз.",in.Months,expires.Format("02.01.2006")))
+  if miniURL:=strings.TrimSpace(os.Getenv("MINI_APP_URL")); strings.HasPrefix(miniURL,"https://") {
+    if err:=setPersonalMiniAppMenu(a.token,miniURL,in.TelegramUserID); err!=nil { log.Printf("set customer Mini App menu: %v",err) }
+   }
+   a.sendTelegram(in.TelegramUserID,fmt.Sprintf("✅ WHO'S CHAT архивине кирүү укугуңуз %d айга активдешти. Мөөнөтү: %s. Эми @WhosChatBot ботун Telegram Business аккаунтуңузга кошуп, уруксаттарды бериңиз.",in.Months,expires.Format("02.01.2006")))
   writeJSON(w,200,map[string]any{"ok":true,"telegram_user_id":in.TelegramUserID,"months":in.Months,"expires_at":expires,"admin_user_id":adminID}); return
  case "/api/admin/noalibi-users":
   if !isRoot { http.Error(w,"forbidden",403); return }
@@ -123,15 +126,16 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
    writeJSON(w,200,map[string]any{"users":users,"count":len(users)}); return
   }
   if r.Method == http.MethodPost {
-   var in struct { TelegramUserID int64 `json:"telegram_user_id"`; Months int `json:"months"` }
-   if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil || in.TelegramUserID<=0 || (in.Months!=1 && in.Months!=2 && in.Months!=3) {
-    http.Error(w,"Telegram ID жана 1, 2 же 3 айлык мөөнөттү туура киргизиңиз",400); return
+   var in struct { TelegramUserID int64 `json:"telegram_user_id"`; Days int `json:"days"` }
+   if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil || in.TelegramUserID<=0 || (in.Days!=7 && in.Days!=14 && in.Days!=21 && in.Days!=30) {
+    http.Error(w,"Выберите срок: 7, 14, 21 или 30 дней",400); return
    }
-   expires,err:=a.noalibi.GrantSubscriberSubscription(r.Context(),in.TelegramUserID,in.Months)
-   if errors.Is(err,pgx.ErrNoRows) { http.Error(w,"Бул колдонуучу NO ALIBI ботко азырынча кире элек. Адегенде /start басышы керек.",404); return }
-   if err!=nil { http.Error(w,"NO ALIBI жазылуусун активдештирүүдө ката кетти",500); return }
-   a.sendTelegram(in.TelegramUserID,fmt.Sprintf("✅ NO ALIBI жазылууңуз %d айга активдешти. Мөөнөтү: %s",in.Months,expires.Format("02.01.2006")))
-   writeJSON(w,200,map[string]any{"ok":true,"telegram_user_id":in.TelegramUserID,"months":in.Months,"subscription_until":expires}); return
+   expires,err:=a.noalibi.GrantSubscriberSubscription(r.Context(),in.TelegramUserID,in.Days)
+   if errors.Is(err,pgx.ErrNoRows) { http.Error(w,"Этот пользователь ещё не запускал NO ALIBI. Сначала нажмите /start.",404); return }
+   if err!=nil { http.Error(w,"Не удалось активировать подписку NO ALIBI",500); return }
+   a.sendTelegram(in.TelegramUserID,fmt.Sprintf("✅ Подписка NO ALIBI активирована на %d дней. Доступ до: %s",in.Days,expires.Format("02.01.2006")))
+   if err:=a.noalibi.NotifySubscriberArchive(r.Context(),in.TelegramUserID); err!=nil { log.Printf("restore locked NO ALIBI archive for %d: %v",in.TelegramUserID,err) }
+   writeJSON(w,200,map[string]any{"ok":true,"telegram_user_id":in.TelegramUserID,"days":in.Days,"subscription_until":expires}); return
   }
   http.Error(w,"method not allowed",405); return
  case "/api/admin/owner-invite":
@@ -173,6 +177,7 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
    a.sendTelegram(in.TelegramUserID,fmt.Sprintf("Сиз WHO'S CHAT администратору болуп кошулдуңуз. Лицензияңыз 1 жылга активдүү. Сиз %d кардар чакыра аласыз; ар бир кардардын архив мөөнөтү %d ай. Жеке шилтемеңиз: %s",in.CustomerLimit,in.Months,link))
    writeJSON(w,200,map[string]any{"ok":true,"invite_link":link,"customer_limit":in.CustomerLimit,"months":in.Months,"license_expires_at":time.Now().AddDate(1,0,0)});return
   }
+  if r.Method != http.MethodDelete { http.Error(w,"method not allowed",405); return }
   id,err:=strconv.ParseInt(r.URL.Query().Get("telegram_user_id"),10,64)
   if err!=nil||id<=0 {http.Error(w,"invalid telegram_user_id",400);return}
   if id==uid { http.Error(w,"cannot deactivate owner",400); return }
