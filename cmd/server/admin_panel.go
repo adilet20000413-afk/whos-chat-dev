@@ -74,6 +74,47 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
   }
   writeJSON(w,200,map[string]any{"role":"admin","license_active":active,"invite_link":link,"customer_count":len(customers),"customers":customers});return
 
+ case "/api/admin/customers":
+  if r.Method != http.MethodPost { http.Error(w,"method not allowed",405); return }
+  var in struct { TelegramUserID int64 `json:"telegram_user_id"`; Months int `json:"months"` }
+  if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil || in.TelegramUserID<=0 || (in.Months!=1 && in.Months!=2 && in.Months!=3) {
+   http.Error(w,"Telegram ID жана мөөнөт 1, 2 же 3 ай болушу керек",400); return
+  }
+  if in.TelegramUserID==uid { http.Error(w,"Өзүңүздү кардар катары кошууга болбойт",400); return }
+  tx,err:=a.db.Begin(r.Context()); if err!=nil { http.Error(w,"database error",500); return }; defer tx.Rollback(r.Context())
+  var adminID int64
+  if isRoot { adminID=uid } else {
+   var licensed bool
+   err=tx.QueryRow(r.Context(),`SELECT telegram_user_id FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW() FOR UPDATE`,uid).Scan(&adminID)
+   if errors.Is(err,pgx.ErrNoRows) { http.Error(w,"Администратордук лицензия активдүү эмес",403); return }
+   if err!=nil { http.Error(w,"database error",500); return }
+  }
+  var existingAdmin int64
+  err=tx.QueryRow(r.Context(),`SELECT admin_user_id FROM invited_customers WHERE telegram_user_id=$1 FOR UPDATE`,in.TelegramUserID).Scan(&existingAdmin)
+  isNew:=errors.Is(err,pgx.ErrNoRows)
+  if err!=nil && !isNew { http.Error(w,"database error",500); return }
+  if !isNew && existingAdmin!=adminID { http.Error(w,"Бул Telegram ID башка администраторго катталган",409); return }
+  if isNew && !isRoot {
+   var used,limit int
+   if err=tx.QueryRow(r.Context(),`SELECT COUNT(*),MAX(customer_limit) FROM invited_customers c JOIN service_admins s ON s.telegram_user_id=c.admin_user_id WHERE c.admin_user_id=$1 GROUP BY s.customer_limit`,adminID).Scan(&used,&limit); errors.Is(err,pgx.ErrNoRows) { used=0; if err=tx.QueryRow(r.Context(),`SELECT customer_limit FROM service_admins WHERE telegram_user_id=$1`,adminID).Scan(&limit); err!=nil { http.Error(w,"database error",500); return } } else if err!=nil { http.Error(w,"database error",500); return }
+   if used>=limit { http.Error(w,"Кардар кошуу лимити толгон",409); return }
+  }
+  if isNew {
+   _,err=tx.Exec(r.Context(),`INSERT INTO invited_customers(telegram_user_id,admin_user_id,username,first_name) VALUES($1,$2,'','Кардар')`,in.TelegramUserID,adminID)
+   if err!=nil { http.Error(w,"Кардарды каттоо ишке ашкан жок",500); return }
+  }
+  var expires time.Time
+  err=tx.QueryRow(r.Context(),`
+   INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,approved_by,expires_at)
+   VALUES($1,$2,'private','active',0,NOW(),$3,NOW()+make_interval(months => $4))
+   ON CONFLICT(admin_user_id,customer_user_id) DO UPDATE SET
+    plan='private',status='active',amount_som=0,approved_at=NOW(),approved_by=EXCLUDED.approved_by,
+    expires_at=GREATEST(COALESCE(archive_entitlements.expires_at,NOW()),NOW())+make_interval(months => $4)
+   RETURNING expires_at`,adminID,in.TelegramUserID,uid,in.Months).Scan(&expires)
+  if err!=nil { http.Error(w,"Архив укугун активдештирүүдө ката кетти",500); return }
+  if err=tx.Commit(r.Context()); err!=nil { http.Error(w,"database commit failed",500); return }
+  a.sendTelegram(in.TelegramUserID,fmt.Sprintf("✅ WHO'S CHAT архивине кирүү укугуңуз %d айга активдешти. Мөөнөтү: %s. Эми @WhosChatBot ботун Telegram Business аккаунтуңузга кошуп, уруксаттарды бериңиз.",in.Months,expires.Format("02.01.2006")))
+  writeJSON(w,200,map[string]any{"ok":true,"telegram_user_id":in.TelegramUserID,"months":in.Months,"expires_at":expires,"admin_user_id":adminID}); return
  case "/api/admin/noalibi-users":
   if !isRoot { http.Error(w,"forbidden",403); return }
   if a.noalibi == nil { http.Error(w,"NO ALIBI is not initialized",503); return }
