@@ -135,18 +135,21 @@ func (ws *WebServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if !allowed {
+			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`<html><body style="font-family: sans-serif; padding: 24px;"><h2>Доступ закрыт</h2><p>Добавь <code>?token=...</code> к ссылке.</p></body></html>`))
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Pragma", "no-cache")
 		next(w, r)
 	}
 }
 
 func (ws *WebServer) authorize(w http.ResponseWriter, r *http.Request) (allowed bool, redirected bool) {
 	if ws.token == "" {
-		return true, false
+		return false, false
 	}
 
 	queryToken := strings.TrimSpace(r.URL.Query().Get("token"))
@@ -157,6 +160,7 @@ func (ws *WebServer) authorize(w http.ResponseWriter, r *http.Request) (allowed 
 				Value:    ws.token,
 				Path:     "/",
 				HttpOnly: true,
+				Secure:   true,
 				SameSite: http.SameSiteLaxMode,
 				MaxAge:   86400 * 14,
 			})
