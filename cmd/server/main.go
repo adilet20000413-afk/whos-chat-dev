@@ -179,7 +179,7 @@ func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
  }
  _,err=tx.Exec(ctx,`INSERT INTO business_accounts(connection_id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,can_reply,sharing_enabled,customer_user_id,admin_user_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$5 AND $6,
-  (SELECT c.telegram_user_id FROM invited_customers c JOIN archive_entitlements e ON e.customer_user_id=c.telegram_user_id AND e.admin_user_id=c.admin_user_id AND e.status='active' AND e.expires_at>NOW() WHERE c.telegram_user_id=$2 LIMIT 1),
+  (SELECT c.telegram_user_id FROM invited_customers c WHERE c.telegram_user_id=$2 LIMIT 1),
   (SELECT c.admin_user_id FROM invited_customers c WHERE c.telegram_user_id=$2 LIMIT 1))
  ON CONFLICT(connection_id) DO UPDATE SET owner_user_id=EXCLUDED.owner_user_id,owner_username=EXCLUDED.owner_username,owner_first_name=EXCLUDED.owner_first_name,is_enabled=EXCLUDED.is_enabled,can_read_messages=EXCLUDED.can_read_messages,can_reply=EXCLUDED.can_reply,sharing_enabled=(EXCLUDED.is_enabled AND EXCLUDED.can_read_messages),customer_user_id=EXCLUDED.customer_user_id,admin_user_id=EXCLUDED.admin_user_id,updated_at=NOW()`,
  c.ID,c.User.ID,c.User.Username,c.User.FirstName,c.IsEnabled,c.Rights.CanReadMessages,c.Rights.CanReply)
