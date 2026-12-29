@@ -331,7 +331,12 @@ func (a *App) chats(w http.ResponseWriter,r *http.Request) {
  defer rows.Close()
  out:=[]map[string]any{}
  for rows.Next() { var id,tid int64; var typ,title,user,last string; var at sql.NullTime
-  if rows.Scan(&id,&tid,&typ,&title,&user,&last,&at)==nil { var ts any; if at.Valid { ts=at.Time }; out=append(out,map[string]any{"id":id,"telegram_chat_id":tid,"type":typ,"title":title,"username":user,"last_message_text":last,"last_at":ts}) }
+  if rows.Scan(&id,&tid,&typ,&title,&user,&last,&at)==nil {
+   var ts any; if at.Valid { ts=at.Time }
+   chatLink:=""; if strings.TrimSpace(user)!="" { chatLink="https://t.me/"+strings.TrimPrefix(strings.TrimSpace(user),"@") }
+   kind:="private"; switch typ { case "group","supergroup": kind="group"; case "channel": kind="channel" }
+   out=append(out,map[string]any{"id":id,"telegram_chat_id":tid,"type":typ,"kind":kind,"title":title,"username":user,"link":chatLink,"last_message_text":last,"last_at":ts})
+  }
  }
  writeJSON(w,200,out)
 }
