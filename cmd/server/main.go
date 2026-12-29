@@ -61,6 +61,9 @@ func main() {
   if readErr != nil { log.Fatalf("read migration %s: %v",migrationName,readErr) }
   if _, execErr := db.Exec(ctx,string(migration),pgx.QueryExecModeSimpleProtocol); execErr != nil { log.Fatalf("apply migration %s: %v",migrationName,execErr) }
  }
+ ownerID, parseOwnerErr := strconv.ParseInt(adminID,10,64)
+ if parseOwnerErr != nil || ownerID <= 0 { log.Fatal("ADMIN_TELEGRAM_ID must be a positive Telegram user ID") }
+ if _,err=db.Exec(ctx,`INSERT INTO service_admins(telegram_user_id,is_active,license_expires_at,license_paid_at,license_amount_som,customer_limit) VALUES($1,TRUE,NOW()+INTERVAL '100 years',NOW(),0,10) ON CONFLICT(telegram_user_id) DO UPDATE SET is_active=TRUE,license_expires_at=GREATEST(COALESCE(service_admins.license_expires_at,NOW()),NOW()+INTERVAL '100 years')`,ownerID);err!=nil { log.Fatalf("ensure owner account: %v",err) }
  // Both products share one PostgreSQL database by default. NO ALIBI tables
  // are isolated in their own schema; an explicit URL override remains optional.
  noalibiDB:=strings.TrimSpace(os.Getenv("NOALIBI_DATABASE_URL"))
