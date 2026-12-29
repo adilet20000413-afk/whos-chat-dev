@@ -132,7 +132,10 @@ func (a *App) webhook(w http.ResponseWriter,r *http.Request){
  var u Update;if json.Unmarshal(raw,&u)!=nil{http.Error(w,"invalid json",400);return}
  ctx:=r.Context()
  if u.BusinessConnection!=nil {if err:=a.saveConnection(ctx,*u.BusinessConnection);err!=nil{if errors.Is(err,ErrBusinessAccountLimit){a.sendTelegram(u.BusinessConnection.User.ID,"Достигнут лимит: одновременно можно подключить не более трёх Business-аккаунтов. Отключите один из текущих аккаунтов и повторите подключение.");if err:=a.dispatchToNoAlibi(ctx,raw,u);err!=nil{log.Printf("dispatch update to NO ALIBI: %v",err);http.Error(w,"NO ALIBI unavailable",502);return};writeJSON(w,200,map[string]bool{"ok":true});return};log.Printf("save connection: %v",err);http.Error(w,"database error",500);return}}
- if u.Message!=nil {a.handleOwnerCommand(ctx,*u.Message)}
+ if u.Message!=nil {
+  if a.handleAccessCommand(ctx,*u.Message) { writeJSON(w,200,map[string]bool{"ok":true}); return }
+  a.handleOwnerCommand(ctx,*u.Message)
+ }
  if u.BusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.BusinessMessage,false);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save business message: %v",err);http.Error(w,"database error",500);return}}
  if u.EditedBusinessMessage!=nil {if err:=a.saveBusinessMessage(ctx,*u.EditedBusinessMessage,true);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("save edited message: %v",err);http.Error(w,"database error",500);return}}
  if u.DeletedBusinessMessages!=nil {if err:=a.markDeleted(ctx,*u.DeletedBusinessMessages);err!=nil&&!errors.Is(err,pgx.ErrNoRows){log.Printf("mark deleted: %v",err);http.Error(w,"database error",500);return}}
@@ -174,9 +177,11 @@ func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
   if err=tx.QueryRow(ctx,`SELECT COUNT(*) FROM business_accounts WHERE is_enabled=TRUE AND connection_id<>$1`,c.ID).Scan(&count); err!=nil{return err}
   if count>=3 { return ErrBusinessAccountLimit }
  }
- _,err=tx.Exec(ctx,`INSERT INTO business_accounts(connection_id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,can_reply,sharing_enabled)
- VALUES($1,$2,$3,$4,$5,$6,$7,$5 AND $6)
- ON CONFLICT(connection_id) DO UPDATE SET owner_user_id=EXCLUDED.owner_user_id,owner_username=EXCLUDED.owner_username,owner_first_name=EXCLUDED.owner_first_name,is_enabled=EXCLUDED.is_enabled,can_read_messages=EXCLUDED.can_read_messages,can_reply=EXCLUDED.can_reply,sharing_enabled=(EXCLUDED.is_enabled AND EXCLUDED.can_read_messages),updated_at=NOW()`,
+ _,err=tx.Exec(ctx,`INSERT INTO business_accounts(connection_id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,can_reply,sharing_enabled,customer_user_id,admin_user_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$5 AND $6,
+  (SELECT c.telegram_user_id FROM invited_customers c JOIN archive_entitlements e ON e.customer_user_id=c.telegram_user_id AND e.admin_user_id=c.admin_user_id AND e.status='active' AND e.expires_at>NOW() WHERE c.telegram_user_id=$2 LIMIT 1),
+  (SELECT c.admin_user_id FROM invited_customers c WHERE c.telegram_user_id=$2 LIMIT 1))
+ ON CONFLICT(connection_id) DO UPDATE SET owner_user_id=EXCLUDED.owner_user_id,owner_username=EXCLUDED.owner_username,owner_first_name=EXCLUDED.owner_first_name,is_enabled=EXCLUDED.is_enabled,can_read_messages=EXCLUDED.can_read_messages,can_reply=EXCLUDED.can_reply,sharing_enabled=(EXCLUDED.is_enabled AND EXCLUDED.can_read_messages),customer_user_id=EXCLUDED.customer_user_id,admin_user_id=EXCLUDED.admin_user_id,updated_at=NOW()`,
  c.ID,c.User.ID,c.User.Username,c.User.FirstName,c.IsEnabled,c.Rights.CanReadMessages,c.Rights.CanReply)
  if err!=nil{return err}; return tx.Commit(ctx)
 }
@@ -202,7 +207,7 @@ func (a *App) sendTelegram(chatID int64,text string){
 }
 func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)error{
  var accountID,ownerID int64
- err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE`,m.BusinessConnectionID).Scan(&accountID,&ownerID)
+ err:=a.db.QueryRow(ctx,`SELECT id,owner_user_id FROM business_accounts WHERE connection_id=$1 AND is_enabled=TRUE AND sharing_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,m.BusinessConnectionID,a.adminID).Scan(&accountID,&ownerID)
  if err!=nil{return err}
  // Archive reply-accessible protected/disappearing media only when it was sent
  // by the owner of this authorized Business connection. Never capture another
