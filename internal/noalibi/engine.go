@@ -170,7 +170,7 @@ func (e *Engine) NotifySubscriberArchive(ctx context.Context, userID int64) erro
 			content = "Содержимое недоступно"
 		}
 		sendNotification(ctx, e.bot, userID, fmt.Sprintf(
-			"🗂 <b>%s</b>\\n<b>Чат:</b> %s\\n<b>От:</b> %s\\n<b>Сообщение #%d:</b>\\n<blockquote>%s</blockquote>",
+			"🗂 <b>%s</b>\n<b>Чат:</b> %s\n<b>От:</b> %s\n<b>Сообщение #%d:</b>\n<blockquote>%s</blockquote>",
 			action, escapeHTML(item.ChatTitle), escapeHTML(sender), item.MessageID, escapeHTML(content),
 		))
 		if item.MediaType != "" && item.MediaFileID != "" {
