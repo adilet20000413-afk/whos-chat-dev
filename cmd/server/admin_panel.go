@@ -5,16 +5,10 @@ import (
  "fmt"
  "net/http"
  "os"
- "log"
  "strconv"
  "strings"
  "time"
 )
-
-type customerTariffRequest struct {
- Plan string `json:"plan"`
- Count int64 `json:"count"`
-}
 
 func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
  if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodDelete {
@@ -27,69 +21,80 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
  case "/api/admin/overview":
   if r.Method!=http.MethodGet {http.Error(w,"method not allowed",405);return}
   if isRoot {
-   rows,err:=a.db.Query(r.Context(),`SELECT s.telegram_user_id,s.username,s.first_name,s.is_active,COALESCE(s.license_expires_at,NOW()-INTERVAL '1 day'),COUNT(DISTINCT c.telegram_user_id) FROM service_admins s LEFT JOIN invited_customers c ON c.admin_user_id=s.telegram_user_id GROUP BY s.telegram_user_id ORDER BY s.created_at DESC`)
+   rows,err:=a.db.Query(r.Context(),`
+    SELECT s.telegram_user_id,s.username,s.first_name,s.is_active,s.license_expires_at,
+           s.customer_limit,COUNT(DISTINCT c.telegram_user_id),
+           COALESCE(inv.token,'')
+    FROM service_admins s
+    LEFT JOIN invited_customers c ON c.admin_user_id=s.telegram_user_id
+    LEFT JOIN LATERAL (
+      SELECT token FROM admin_invites
+      WHERE admin_user_id=s.telegram_user_id AND is_active=TRUE
+      ORDER BY created_at DESC LIMIT 1
+    ) inv ON TRUE
+    GROUP BY s.telegram_user_id,inv.token
+    ORDER BY s.created_at DESC`)
    if err!=nil {http.Error(w,"database error",500);return}; defer rows.Close()
+   username,_:=a.botUsername(r.Context())
    admins:=[]map[string]any{}
-   for rows.Next(){var id int64;var username,first string;var active bool;var expiry time.Time;var customers int
-    if rows.Scan(&id,&username,&first,&active,&expiry,&customers)==nil {admins=append(admins,map[string]any{"telegram_user_id":id,"username":username,"first_name":first,"active":active,"license_expires_at":expiry,"customers":customers})}
+   for rows.Next(){
+    var id int64;var uname,first,token string;var active bool;var expiry *time.Time;var limit,customers int
+    if rows.Scan(&id,&uname,&first,&active,&expiry,&limit,&customers,&token)==nil {
+     link:=""
+     if username!=""&&token!="" {link="https://t.me/"+username+"?start="+token}
+     admins=append(admins,map[string]any{"telegram_user_id":id,"username":uname,"first_name":first,"active":active,"license_expires_at":expiry,"customer_limit":limit,"customers":customers,"invite_link":link})
+    }
    }
-   var pending int
-   _=a.db.QueryRow(r.Context(),`SELECT COUNT(*) FROM license_payments WHERE status='pending'`).Scan(&pending)
-   writeJSON(w,200,map[string]any{"role":"root","admin_count":len(admins),"admins":admins,"pending_payments":pending});return
+   writeJSON(w,200,map[string]any{"role":"root","admin_count":len(admins),"admins":admins});return
   }
   var active bool
   err:=a.db.QueryRow(r.Context(),`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,uid).Scan(&active)
   if err!=nil {http.Error(w,"admin not found",403);return}
+  var token string
+  _=a.db.QueryRow(r.Context(),`SELECT token FROM admin_invites WHERE admin_user_id=$1 AND is_active=TRUE AND uses<max_uses AND (expires_at IS NULL OR expires_at>NOW()) ORDER BY created_at DESC LIMIT 1`,uid).Scan(&token)
+  username,_:=a.botUsername(r.Context());link:=""
+  if username!=""&&token!="" {link="https://t.me/"+username+"?start="+token}
   rows,err:=a.db.Query(r.Context(),`SELECT c.telegram_user_id,c.username,c.first_name,c.created_at,COALESCE(e.plan,''),COALESCE(e.status,'pending'),e.expires_at FROM invited_customers c LEFT JOIN LATERAL (SELECT plan,status,expires_at FROM archive_entitlements WHERE customer_user_id=c.telegram_user_id AND admin_user_id=c.admin_user_id ORDER BY created_at DESC LIMIT 1) e ON TRUE WHERE c.admin_user_id=$1 ORDER BY c.created_at DESC`,uid)
   if err!=nil {http.Error(w,"database error",500);return};defer rows.Close()
   customers:=[]map[string]any{}
-  for rows.Next(){var id int64;var username,first,plan,status string;var created time.Time;var expires *time.Time
-   if rows.Scan(&id,&username,&first,&created,&plan,&status,&expires)==nil {customers=append(customers,map[string]any{"telegram_user_id":id,"username":username,"first_name":first,"created_at":created,"plan":plan,"status":status,"expires_at":expires})}
+  for rows.Next(){var id int64;var uname,first,plan,status string;var created time.Time;var expires *time.Time
+   if rows.Scan(&id,&uname,&first,&created,&plan,&status,&expires)==nil {customers=append(customers,map[string]any{"telegram_user_id":id,"username":uname,"first_name":first,"created_at":created,"plan":plan,"status":status,"expires_at":expires})}
   }
-  var pending int
-  _=a.db.QueryRow(r.Context(),`SELECT COUNT(*) FROM license_payments WHERE admin_user_id=$1 AND purpose='customer_access' AND status='pending'`,uid).Scan(&pending)
-  writeJSON(w,200,map[string]any{"role":"admin","license_active":active,"customer_count":len(customers),"customers":customers,"pending_requests":pending});return
+  writeJSON(w,200,map[string]any{"role":"admin","license_active":active,"invite_link":link,"customer_count":len(customers),"customers":customers});return
 
  case "/api/admin/admins":
   if !isRoot {http.Error(w,"forbidden",403);return}
   if r.Method==http.MethodPost {
-   var in struct{TelegramUserID int64 `json:"telegram_user_id"`}
-   if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil||in.TelegramUserID<=0 {http.Error(w,"invalid telegram_user_id",400);return}
-   _,err:=a.db.Exec(r.Context(),`INSERT INTO service_admins(telegram_user_id,is_active) VALUES($1,TRUE) ON CONFLICT(telegram_user_id) DO UPDATE SET is_active=TRUE`,in.TelegramUserID)
-   if err!=nil {http.Error(w,"database error",500);return}
-   a.sendTelegram(in.TelegramUserID,"Сиз WHO'S CHAT администратору болуп кошулдуңуз. Лицензия алуу үчүн /license жазыңыз.")
+   var in struct { TelegramUserID int64 `json:"telegram_user_id"`; CustomerLimit int `json:"customer_limit"`; Months int `json:"months"` }
+   if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil || in.TelegramUserID<=0 || in.CustomerLimit<1 || in.CustomerLimit>10 || (in.Months!=1&&in.Months!=2&&in.Months!=3) {
+    http.Error(w,"Telegram ID, кардар саны (1-10) жана мөөнөт (1-3 ай) туура эмес",400);return
+   }
+   token,err:=randomInviteToken();if err!=nil {http.Error(w,"invite generation failed",500);return}
+   tx,err:=a.db.Begin(r.Context());if err!=nil {http.Error(w,"database error",500);return};defer tx.Rollback(r.Context())
+   _,err=tx.Exec(r.Context(),`INSERT INTO service_admins(telegram_user_id,is_active,license_expires_at,license_paid_at,license_amount_som,customer_limit)
+    VALUES($1,TRUE,NOW()+INTERVAL '1 year',NOW(),5000,$2)
+    ON CONFLICT(telegram_user_id) DO UPDATE SET is_active=TRUE,license_expires_at=NOW()+INTERVAL '1 year',license_paid_at=NOW(),license_amount_som=5000,customer_limit=EXCLUDED.customer_limit`,in.TelegramUserID,in.CustomerLimit)
+   if err!=nil {http.Error(w,"admin save failed",500);return}
+   _,err=tx.Exec(r.Context(),`UPDATE admin_invites SET is_active=FALSE WHERE admin_user_id=$1 AND is_active=TRUE`,in.TelegramUserID)
+   if err==nil {
+    _,err=tx.Exec(r.Context(),`INSERT INTO admin_invites(token,admin_user_id,max_uses,uses,expires_at,is_active,plan,duration_months)
+      VALUES($1,$2,$3,0,NOW()+INTERVAL '1 year',TRUE,'full',$4)`,token,in.TelegramUserID,in.CustomerLimit,in.Months)
+   }
+   if err!=nil {http.Error(w,"invite creation failed",500);return}
+   if err=tx.Commit(r.Context());err!=nil {http.Error(w,"database error",500);return}
    if miniURL:=strings.TrimSpace(os.Getenv("MINI_APP_URL"));strings.HasPrefix(miniURL,"https://"){if err:=setPersonalMiniAppMenu(a.token,miniURL,in.TelegramUserID);err!=nil{log.Printf("set admin Mini App menu: %v",err)}}
-   writeJSON(w,200,map[string]any{"ok":true});return
+   username,_:=a.botUsername(r.Context());link:=""
+   if username!="" {link="https://t.me/"+username+"?start="+token}
+   a.sendTelegram(in.TelegramUserID,fmt.Sprintf("Сиз WHO'S CHAT администратору болуп кошулдуңуз. Лицензияңыз 1 жылга активдүү. Сиз %d кардар чакыра аласыз; ар бир кардардын архив мөөнөтү %d ай. Жеке шилтемеңиз: %s",in.CustomerLimit,in.Months,link))
+   writeJSON(w,200,map[string]any{"ok":true,"invite_link":link,"customer_limit":in.CustomerLimit,"months":in.Months,"license_expires_at":time.Now().AddDate(1,0,0)});return
   }
   id,err:=strconv.ParseInt(r.URL.Query().Get("telegram_user_id"),10,64)
   if err!=nil||id<=0 {http.Error(w,"invalid telegram_user_id",400);return}
   _,err=a.db.Exec(r.Context(),`UPDATE service_admins SET is_active=FALSE WHERE telegram_user_id=$1`,id)
   if err!=nil {http.Error(w,"database error",500);return}
+  _,_=a.db.Exec(r.Context(),`UPDATE admin_invites SET is_active=FALSE WHERE admin_user_id=$1`,id)
   writeJSON(w,200,map[string]any{"ok":true});return
-
- case "/api/admin/customer-request":
-  if r.Method!=http.MethodPost||isRoot {http.Error(w,"forbidden",403);return}
-  var in customerTariffRequest
-  if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil||in.Count<1||(in.Plan!="private"&&in.Plan!="full") {http.Error(w,"invalid plan or count",400);return}
-  var active bool
-  if err:=a.db.QueryRow(r.Context(),`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,uid).Scan(&active);err!=nil||!active {http.Error(w,"active admin license required",403);return}
-  amount,priceErr:=customerTariffAmount(in.Plan,in.Count)
-  if priceErr!=nil {http.Error(w,"invalid tariff",400);return}
-  var paymentID int64
-  err:=a.db.QueryRow(r.Context(),`INSERT INTO license_payments(payer_user_id,admin_user_id,amount_som,purpose,requested_customer_count,requested_plan) VALUES($1,$1,$2,'customer_access',$3,$4) RETURNING id`,uid,amount,in.Count,in.Plan).Scan(&paymentID)
-  if err!=nil {http.Error(w,"an open payment request may already exist",409);return}
-  a.sendTelegram(mustParseID(a.adminID),fmt.Sprintf("Жаңы кардар тарифи өтүнүчү №%d: админ %d, %d кардар, %s, %d сом. Текшерүү: /approve %d же /reject %d",paymentID,uid,in.Count,in.Plan,amount,paymentID,paymentID))
-  writeJSON(w,201,map[string]any{"ok":true,"payment_id":paymentID,"amount_som":amount,"count":in.Count,"plan":in.Plan})
  default:
   http.NotFound(w,r)
- }
-}
-
-func customerTariffAmount(plan string,count int64)(int64,error) {
- if count<1||count>9223372036854775807/2000 {return 0,fmt.Errorf("customer count is outside the supported payment range")}
- switch plan {
- case "private": return count*1000,nil
- case "full": return count*2000,nil
- default: return 0,fmt.Errorf("unknown customer plan")
  }
 }
