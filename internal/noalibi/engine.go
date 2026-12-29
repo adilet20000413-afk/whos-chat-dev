@@ -49,8 +49,8 @@ func NewEngine(parent context.Context, cfg Config) (*Engine, error) {
 	if strings.TrimSpace(cfg.DatabaseURL) == "" {
 		return nil, errors.New("NOALIBI_DATABASE_URL is required")
 	}
-	if len(strings.TrimSpace(cfg.WebToken)) < 32 {
-		return nil, errors.New("WEB_UI_TOKEN must contain at least 32 characters; web access is fail-closed")
+	if !validWebUIToken(cfg.WebToken) {
+		return nil, errors.New("WEB_UI_TOKEN must be a random secret of at least 32 characters; replace the example value")
 	}
 	adminID, err := strconv.ParseInt(strings.TrimSpace(cfg.AdminUserID), 10, 64)
 	if err != nil || adminID <= 0 {
