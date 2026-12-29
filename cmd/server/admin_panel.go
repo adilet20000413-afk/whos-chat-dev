@@ -22,6 +22,13 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
  case "/api/admin/overview":
   if r.Method!=http.MethodGet {http.Error(w,"method not allowed",405);return}
   if isRoot {
+   var ownerToken string
+   _ = a.db.QueryRow(r.Context(), `SELECT token FROM admin_invites WHERE admin_user_id=$1 AND is_active=TRUE AND uses<max_uses AND (expires_at IS NULL OR expires_at>NOW()) ORDER BY created_at DESC LIMIT 1`, uid).Scan(&ownerToken)
+   ownerRows, ownerErr := a.db.Query(r.Context(), `SELECT c.telegram_user_id,c.username,c.first_name,c.created_at,COALESCE(e.status,'pending'),e.expires_at FROM invited_customers c LEFT JOIN LATERAL (SELECT status,expires_at FROM archive_entitlements WHERE customer_user_id=c.telegram_user_id AND admin_user_id=c.admin_user_id ORDER BY created_at DESC LIMIT 1) e ON TRUE WHERE c.admin_user_id=$1 ORDER BY c.created_at DESC`, uid)
+   if ownerErr != nil { http.Error(w,"database error",500); return }
+   ownerCustomers := []map[string]any{}
+   for ownerRows.Next() { var id int64; var uname,first,status string; var created time.Time; var expires *time.Time; if ownerRows.Scan(&id,&uname,&first,&created,&status,&expires)==nil { ownerCustomers=append(ownerCustomers,map[string]any{"telegram_user_id":id,"username":uname,"first_name":first,"created_at":created,"status":status,"expires_at":expires}) } }
+   ownerRows.Close()
    rows,err:=a.db.Query(r.Context(),`
     SELECT s.telegram_user_id,s.username,s.first_name,s.is_active,s.license_expires_at,
            s.customer_limit,COUNT(DISTINCT c.telegram_user_id),
@@ -30,11 +37,11 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
     LEFT JOIN invited_customers c ON c.admin_user_id=s.telegram_user_id
     LEFT JOIN LATERAL (
       SELECT token FROM admin_invites
-      WHERE admin_user_id=s.telegram_user_id AND is_active=TRUE
+      WHERE admin_user_id=s.telegram_user_id AND s.telegram_user_id<>$1 AND is_active=TRUE
       ORDER BY created_at DESC LIMIT 1
     ) inv ON TRUE
     GROUP BY s.telegram_user_id,inv.token
-    ORDER BY s.created_at DESC`)
+    ORDER BY s.created_at DESC`,uid)
    if err!=nil {http.Error(w,"database error",500);return}; defer rows.Close()
    username,_:=a.botUsername(r.Context())
    admins:=[]map[string]any{}
@@ -46,7 +53,8 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
      admins=append(admins,map[string]any{"telegram_user_id":id,"username":uname,"first_name":first,"active":active,"license_expires_at":expiry,"customer_limit":limit,"customers":customers,"invite_link":link})
     }
    }
-   writeJSON(w,200,map[string]any{"role":"root","admin_count":len(admins),"admins":admins});return
+   username,_=a.botUsername(r.Context()); ownerLink:=""; if username!="" && ownerToken!="" { ownerLink="https://t.me/"+username+"?start="+ownerToken }
+   writeJSON(w,200,map[string]any{"role":"root","admin_count":len(admins),"admins":admins,"owner_invite_link":ownerLink,"owner_customer_count":len(ownerCustomers),"owner_customers":ownerCustomers});return
   }
   var active bool
   err:=a.db.QueryRow(r.Context(),`SELECT is_active AND license_expires_at>NOW() FROM service_admins WHERE telegram_user_id=$1`,uid).Scan(&active)
@@ -63,6 +71,19 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
   }
   writeJSON(w,200,map[string]any{"role":"admin","license_active":active,"invite_link":link,"customer_count":len(customers),"customers":customers});return
 
+ case "/api/admin/owner-invite":
+  if !isRoot { http.Error(w,"forbidden",403); return }
+  if r.Method != http.MethodPost { http.Error(w,"method not allowed",405); return }
+  var in struct { Months int `json:"months"` }
+  if json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&in)!=nil || (in.Months!=1 && in.Months!=2 && in.Months!=3) { http.Error(w,"Архив мөөнөтү 1, 2 же 3 ай болушу керек",400); return }
+  token,err:=randomInviteToken(); if err!=nil { http.Error(w,"invite generation failed",500); return }
+  tx,err:=a.db.Begin(r.Context()); if err!=nil { http.Error(w,"database error",500); return }; defer tx.Rollback(r.Context())
+  _,err=tx.Exec(r.Context(),`UPDATE admin_invites SET is_active=FALSE WHERE admin_user_id=$1 AND is_active=TRUE`,uid)
+  if err==nil { _,err=tx.Exec(r.Context(),`INSERT INTO admin_invites(token,admin_user_id,max_uses,uses,expires_at,is_active,plan,duration_months) VALUES($1,$2,2147483647,0,NULL,TRUE,'private',$3)`,token,uid,in.Months) }
+  if err!=nil { http.Error(w,"owner invite creation failed",500); return }; if err=tx.Commit(r.Context()); err!=nil { http.Error(w,"database error",500); return }
+  username,err:=a.botUsername(r.Context()); if err!=nil { http.Error(w,"bot username unavailable",502); return }
+  link:="https://t.me/"+username+"?start="+token
+  writeJSON(w,200,map[string]any{"ok":true,"invite_link":link,"months":in.Months,"customer_limit":"unlimited"}); return
  case "/api/admin/admins":
   if !isRoot {http.Error(w,"forbidden",403);return}
   if r.Method==http.MethodPost {
@@ -91,6 +112,7 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
   }
   id,err:=strconv.ParseInt(r.URL.Query().Get("telegram_user_id"),10,64)
   if err!=nil||id<=0 {http.Error(w,"invalid telegram_user_id",400);return}
+  if id==uid { http.Error(w,"cannot deactivate owner",400); return }
   _,err=a.db.Exec(r.Context(),`UPDATE service_admins SET is_active=FALSE WHERE telegram_user_id=$1`,id)
   if err!=nil {http.Error(w,"database error",500);return}
   _,_=a.db.Exec(r.Context(),`UPDATE admin_invites SET is_active=FALSE WHERE admin_user_id=$1`,id)
