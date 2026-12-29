@@ -47,10 +47,10 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   return true
  case "/payments":
   if !isRoot {a.sendTelegram(m.Chat.ID,"Бул буйрук негизги администратор үчүн.");return true}
-  rows,err:=a.db.Query(ctx,`SELECT id,payer_user_id,purpose,amount_som,created_at,receipt_file_id<>'' FROM license_payments WHERE status='pending' ORDER BY created_at ASC LIMIT 100`)
+  rows,err:=a.db.Query(ctx,`SELECT id,payer_user_id,purpose,amount_som,created_at,receipt_file_id<>'',COALESCE(requested_customer_count,0),COALESCE(requested_plan,'') FROM license_payments WHERE status='pending' ORDER BY created_at ASC LIMIT 100`)
   if err!=nil{a.sendTelegram(m.Chat.ID,"Төлөмдөрдү алуу мүмкүн болгон жок.");return true}
   defer rows.Close();var lines []string
-  for rows.Next(){var id,payer int64;var purpose string;var amount int;var created time.Time;var receipt bool;if rows.Scan(&id,&payer,&purpose,&amount,&created,&receipt)==nil{lines=append(lines,fmt.Sprintf("#%d | user %d | %s | %d сом | чек: %t",id,payer,purpose,amount,receipt))}}
+  for rows.Next(){var id,payer int64;var purpose,plan string;var amount,count int;var created time.Time;var receipt bool;if rows.Scan(&id,&payer,&purpose,&amount,&created,&receipt,&count,&plan)==nil{detail:="";if purpose=="customer_access"{detail=fmt.Sprintf(" | кардар: %d | тариф: %s",count,plan)};lines=append(lines,fmt.Sprintf("#%d | user %d | %s%s | %d сом | чек: %t",id,payer,purpose,detail,amount,receipt))}}
   if len(lines)==0{lines=append(lines,"Күтүп жаткан төлөм жок.")}
   a.sendTelegram(m.Chat.ID,strings.Join(lines,"\\n"));return true
  case "/admins":
