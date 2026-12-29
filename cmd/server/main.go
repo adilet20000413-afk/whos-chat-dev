@@ -184,6 +184,26 @@ func (a *App) media(w http.ResponseWriter,r *http.Request){
  if !a.authorize(w,r){return}
  if a.token==""{http.Error(w,"bot token missing",503);return}
  mid,err:=strconv.ParseInt(r.URL.Query().Get("message_id"),10,64);if err!=nil{http.Error(w,"invalid message_id",400);return}
+ // Prefer the archived TTL bytes. They remain available after Telegram's
+ // original self-destruct timer expires. Fall back to the regular Bot API file.
+ var archived []byte
+ var archivedMime string
+ err=a.db.QueryRow(r.Context(),`SELECT t.media_bytes,t.mime_type
+ FROM ttl_media_events t
+ JOIN chats c ON c.telegram_chat_id=t.chat_id
+ JOIN messages m ON m.chat_id=c.id AND m.telegram_message_id=t.telegram_message_id
+ JOIN business_accounts a ON a.id=t.account_id
+ WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE
+   AND a.can_read_messages=TRUE AND t.media_bytes IS NOT NULL
+ LIMIT 1`,mid).Scan(&archived,&archivedMime)
+ if err==nil && len(archived)>0 {
+  if archivedMime=="" { archivedMime=http.DetectContentType(archived) }
+  w.Header().Set("Content-Type",archivedMime)
+  w.Header().Set("Cache-Control","private, no-store")
+  w.Header().Set("Content-Length",strconv.Itoa(len(archived)))
+  _,_=w.Write(archived)
+  return
+ }
  var fileID string
  err=a.db.QueryRow(r.Context(),`SELECT m.media_file_id FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND m.media_file_id<>''`,mid).Scan(&fileID)
  if err!=nil{http.Error(w,"media not found",404);return}
