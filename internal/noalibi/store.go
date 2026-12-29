@@ -233,7 +233,7 @@ func (ms *MessageStore) initSchema(ctx context.Context) error {
 			last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_captured_at TIMESTAMPTZ`,
-		`UPDATE messages SET media_captured_at = first_seen_at WHERE media_file_id IS NOT NULL AND media_file_id <> '' AND media_captured_at IS NULL`,
+		`UPDATE messages SET media_captured_at = first_seen_at WHERE ((media_file_id IS NOT NULL AND media_file_id <> '') OR media_bytes IS NOT NULL) AND media_captured_at IS NULL`,
 		`ALTER TABLE message_events ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ`,
 		`UPDATE message_events SET archived_at = created_at WHERE archived_at IS NULL`,
 		`ALTER TABLE message_events ALTER COLUMN archived_at SET DEFAULT NOW()`,
@@ -363,7 +363,7 @@ func (ms *MessageStore) SaveMessage(ctx context.Context, snapshot MessageSnapsho
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
 			$9, $10, $11, $12, $13, $14, $15,
-			CASE WHEN NULLIF($12, '') IS NULL THEN NULL ELSE NOW() END,
+			CASE WHEN NULLIF($12, '') IS NULL AND $15::bytea IS NULL THEN NULL ELSE NOW() END,
 			$16, $17, NOW(), $18
 		)
 		ON CONFLICT (business_connection_id, chat_id, message_id)
@@ -380,7 +380,7 @@ func (ms *MessageStore) SaveMessage(ctx context.Context, snapshot MessageSnapsho
 			media_filename = COALESCE(EXCLUDED.media_filename, messages.media_filename),
 			media_mime = COALESCE(EXCLUDED.media_mime, messages.media_mime),
 			media_bytes = COALESCE(EXCLUDED.media_bytes, messages.media_bytes),
-			media_captured_at = CASE WHEN NULLIF(EXCLUDED.media_file_id, '') IS NOT NULL THEN COALESCE(messages.media_captured_at, NOW()) ELSE messages.media_captured_at END,
+			media_captured_at = CASE WHEN NULLIF(EXCLUDED.media_file_id, '') IS NOT NULL OR EXCLUDED.media_bytes IS NOT NULL THEN COALESCE(messages.media_captured_at, NOW()) ELSE messages.media_captured_at END,
 			reply_to_message_id = COALESCE(EXCLUDED.reply_to_message_id, messages.reply_to_message_id),
 			is_deleted = FALSE,
 			deleted_at = NULL,
@@ -919,13 +919,13 @@ func (ms *MessageStore) PurgeExpiredArchiveData(ctx context.Context, cutoff time
 	}
 	counts.Events = tag.RowsAffected()
 
-	tag, err = tx.Exec(ctx, `UPDATE message_events SET media_file_id = '', media_captured_at = NULL WHERE media_file_id <> '' AND media_captured_at IS NOT NULL AND media_captured_at < $1`, cutoff)
+	tag, err = tx.Exec(ctx, `UPDATE message_events SET media_file_id = '', media_captured_at = NULL WHERE media_captured_at IS NOT NULL AND media_captured_at < $1`, cutoff)
 	if err != nil {
 		return counts, err
 	}
 	counts.Media += tag.RowsAffected()
 
-	tag, err = tx.Exec(ctx, `UPDATE messages SET media_bytes = NULL, media_file_id = '', media_filename = '', media_mime = '', media_captured_at = NULL WHERE media_file_id <> '' AND media_captured_at IS NOT NULL AND media_captured_at < $1`, cutoff)
+	tag, err = tx.Exec(ctx, `UPDATE messages SET media_bytes = NULL, media_file_id = '', media_filename = '', media_mime = '', media_captured_at = NULL WHERE media_captured_at IS NOT NULL AND media_captured_at < $1`, cutoff)
 	if err != nil {
 		return counts, err
 	}
