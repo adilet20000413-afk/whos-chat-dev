@@ -193,21 +193,26 @@ if update.CallbackQuery != nil {
 			log.Printf("failed to load original message: %v", err)
 		}
 
-		// Сохраняем отредактированное сообщение даже без активной подписки.
+		lockedAccess := !hasActiveConnectionAccess(ctx, store, access, edited.BusinessConnectionID)
+		if exists {
+			if err := store.RecordEditBeforeSnapshot(ctx, edited.BusinessConnectionID, edited.Chat.ID, edited.ID, lockedAccess); err != nil {
+				log.Printf("failed to preserve pre-edit message snapshot: %v", err)
+			}
+		}
+
+		// Сохраняем новую версию даже без активной подписки.
 		if err := saveMessageSnapshot(ctx, b, store, edited, "edited", mediaMaxBytes); err != nil {
 			log.Printf("failed to save edited message: %v", err)
 		}
 
-
-		
-if !hasActiveConnectionAccess(ctx, store, access, edited.BusinessConnectionID) {
-		if err := store.MarkLatestArchiveEventLocked(ctx, edited.BusinessConnectionID, edited.Chat.ID, edited.ID, "edited"); err != nil {
-			log.Printf("failed to mark locked edit event: %v", err)
+		if lockedAccess {
+			if err := store.MarkLatestArchiveEventLocked(ctx, edited.BusinessConnectionID, edited.Chat.ID, edited.ID, "edited"); err != nil {
+				log.Printf("failed to mark locked edit event: %v", err)
+			}
+			notifyRecipientsByConnection(ctx, b, store, edited.BusinessConnectionID,
+				"✏️ Зафиксировано изменение сообщения. Обе версии сохранены в архиве и будут доступны после активации доступа.")
+			return
 		}
-		notifyRecipientsByConnection(ctx, b, store, edited.BusinessConnectionID,
-			"✏️ Зафиксировано изменение сообщения. Содержимое сохранено в архиве и будет доступно после активации доступа.")
-		return
-	}
 
 originalText := ""
 
