@@ -233,11 +233,14 @@ func (ms *MessageStore) initSchema(ctx context.Context) error {
 			last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_captured_at TIMESTAMPTZ`,
-		`ALTER TABLE message_events ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+		`UPDATE messages SET media_captured_at = first_seen_at WHERE media_file_id IS NOT NULL AND media_file_id <> '' AND media_captured_at IS NULL`,
+		`ALTER TABLE message_events ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ`,
+		`UPDATE message_events SET archived_at = created_at WHERE archived_at IS NULL`,
+		`ALTER TABLE message_events ALTER COLUMN archived_at SET DEFAULT NOW()`,
+		`ALTER TABLE message_events ALTER COLUMN archived_at SET NOT NULL`,
 		`ALTER TABLE message_events ADD COLUMN IF NOT EXISTS media_captured_at TIMESTAMPTZ`,
+		`UPDATE message_events SET media_captured_at = created_at WHERE media_file_id IS NOT NULL AND media_file_id <> '' AND media_captured_at IS NULL`,
 		`ALTER TABLE message_events ADD COLUMN IF NOT EXISTS access_locked BOOLEAN NOT NULL DEFAULT FALSE`,
-		`UPDATE message_events SET media_captured_at = archived_at WHERE media_file_id IS NOT NULL AND media_file_id <> '' AND media_captured_at IS NULL`,
-		`UPDATE messages SET media_captured_at = first_seen_at WHERE media_bytes IS NOT NULL AND media_captured_at IS NULL`,
 		`ALTER TABLE bot_subscribers ADD COLUMN IF NOT EXISTS delivery_chat_id BIGINT`,
 		`ALTER TABLE bot_subscribers ADD COLUMN IF NOT EXISTS trial_started_at TIMESTAMPTZ`,
 `ALTER TABLE bot_subscribers ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ`,
@@ -1747,7 +1750,7 @@ func (ms *MessageStore) PendingMediaWithoutBytes(
 			deleted_at
 		FROM messages
 		WHERE media_type IS NOT NULL
-			AND media_file_id IS NOT NULL
+			AND media_file_id IS NOT NULL AND media_file_id <> ''
 			AND (media_bytes IS NULL OR OCTET_LENGTH(media_bytes) = 0)
 			AND first_seen_at >= $2
 		ORDER BY updated_at DESC, id DESC
