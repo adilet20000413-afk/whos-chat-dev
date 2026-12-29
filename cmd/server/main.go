@@ -30,8 +30,8 @@ type TGUser struct { ID int64 `json:"id"`; Username string `json:"username"`; Fi
 type TGChat struct { ID int64 `json:"id"`; Type string `json:"type"`; Title string `json:"title"`; Username string `json:"username"`; FirstName string `json:"first_name"`; LastName string `json:"last_name"` }
 type TGMessage struct {
  MessageID int64 `json:"message_id"`; Date int64 `json:"date"`; Text string `json:"text"`; Caption string `json:"caption"`; Chat TGChat `json:"chat"`; From *TGUser `json:"from"`; BusinessConnectionID string `json:"business_connection_id"`
- Photo []struct{FileID string `json:"file_id"`} `json:"photo"`
- Video *struct{FileID string `json:"file_id"`} `json:"video"`
+ Photo []struct{FileID string `json:"file_id"`; TTLSeconds int `json:"ttl_seconds"`} `json:"photo"`
+ Video *struct{FileID string `json:"file_id"`; TTLSeconds int `json:"ttl_seconds"`} `json:"video"`
  VideoNote *struct{FileID string `json:"file_id"`} `json:"video_note"`
  Animation *struct{FileID string `json:"file_id"`} `json:"animation"`
  Sticker *struct{FileID string `json:"file_id"`; Emoji string `json:"emoji"`; IsAnimated bool `json:"is_animated"`; IsVideo bool `json:"is_video"`} `json:"sticker"`
@@ -54,6 +54,7 @@ func main() {
  if token=="" || secret=="" || adminID=="" || adminID=="0" { log.Fatal("BOT_TOKEN, WEBHOOK_SECRET and ADMIN_TELEGRAM_ID are required") }
  migration,err:=os.ReadFile(filepath.Join("migrations","001_init.sql")); if err!=nil { log.Fatalf("read migration: %v",err) }
  if _,err=db.Exec(ctx,string(migration)); err!=nil { log.Fatalf("apply migration: %v",err) }
+ ttlMigration,err:=os.ReadFile(filepath.Join("migrations","002_ttl_media.sql")); if err!=nil { log.Fatalf("read TTL migration: %v",err) }; if _,err=db.Exec(ctx,string(ttlMigration)); err!=nil { log.Fatalf("apply TTL migration: %v",err) }
  a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID}
  mux:=http.NewServeMux()
  mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){writeJSON(w,200,map[string]any{"ok":true,"service":"whos-chat"})})
@@ -138,7 +139,24 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  if m.From!=nil{senderID=m.From.ID;sender=strings.TrimSpace(m.From.FirstName+" "+m.From.LastName);if sender==""{sender=m.From.Username};if m.From.ID==ownerID{direction="outgoing"}}
  var editedAt any;if edited{editedAt=time.Now()}
  _,err=a.db.Exec(ctx,`INSERT INTO messages(account_id,chat_id,telegram_message_id,sender_user_id,sender_name,direction,text,media_kind,media_file_id,sent_at,edited_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,to_timestamp($10),$11) ON CONFLICT(account_id,chat_id,telegram_message_id) DO UPDATE SET text=EXCLUDED.text,media_kind=EXCLUDED.media_kind,media_file_id=EXCLUDED.media_file_id,edited_at=NOW()`,accountID,chatID,m.MessageID,senderID,sender,direction,body,kind,file,m.Date,editedAt)
- return err
+ if err != nil { return err }
+ // Experimental: archive only TTL metadata and media that Telegram exposes
+ // through the official Bot API. The public Bot API does not document
+ // ttl_seconds on PhotoSize/Video, so this branch may never receive it.
+ if m.From != nil && m.From.ID == ownerID {
+  ttlSeconds := 0
+  if m.Video != nil && m.Video.TTLSeconds > 0 { ttlSeconds = m.Video.TTLSeconds }
+  if len(m.Photo) > 0 {
+   p := m.Photo[len(m.Photo)-1]
+   if p.TTLSeconds > 0 { ttlSeconds = p.TTLSeconds }
+  }
+  if ttlSeconds > 0 && file != "" && (kind == "photo" || kind == "video") {
+   if e := archiveAvailableTTLMedia(ctx,a.db,a.token,accountID,ownerID,m.Chat.ID,m.MessageID,kind,file,ttlSeconds,time.Unix(m.Date,0)); e != nil {
+    log.Printf("TTL media archive unavailable for message %d: %v",m.MessageID,e)
+   }
+  }
+ }
+ return nil
 }
 func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
  var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE`,d.BusinessConnectionID).Scan(&accountID);if err!=nil{return err}
