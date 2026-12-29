@@ -79,7 +79,11 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   if len(lines)==0{lines=append(lines,"Кардар жок.")}
   a.sendTelegram(m.Chat.ID,strings.Join(lines,"\\n"));return true
  case "/invite":
-  a.sendTelegram(m.Chat.ID,"Чакыруу шилтемеси тарифтик өтүнүч бекитилгенден кийин автоматтык берилет. Mini App'тагы «Управление» бөлүмүнөн тарифти жана кардар санын тандап өтүнүч жөнөтүңүз.");return true
+  var inviteToken string
+  err:=a.db.QueryRow(ctx,`SELECT token FROM admin_invites WHERE admin_user_id=$1 AND payment_id IS NOT NULL AND is_active=TRUE AND uses<max_uses AND expires_at>NOW() ORDER BY created_at DESC LIMIT 1`,m.From.ID).Scan(&inviteToken)
+  if err!=nil {a.sendTelegram(m.Chat.ID,"Азыр активдүү чакыруу шилтемеси жок. Mini App'тагы «Управление» бөлүмүнөн тарифке өтүнүч жөнөтүңүз.");return true}
+  username,err:=a.botUsername(ctx);if err!=nil {a.sendTelegram(m.Chat.ID,"Шилтемени алуу убактылуу мүмкүн болгон жок.");return true}
+  a.sendTelegram(m.Chat.ID,"Сиздин бекитилген тариф боюнча чакыруу шилтемеңиз:\nhttps://t.me/"+username+"?start="+inviteToken);return true
  case "/customer_enable","/customer_disable":
   if len(fields)!=2 {a.sendTelegram(m.Chat.ID,"Колдонуу: /customer_enable TELEGRAM_ID же /customer_disable TELEGRAM_ID");return true}
   var customerID int64
