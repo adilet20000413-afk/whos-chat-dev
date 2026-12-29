@@ -5,8 +5,10 @@ import (
  "crypto/rand"
  "encoding/hex"
  "fmt"
+ "log"
  "encoding/json"
  "net/http"
+ "os"
  "strings"
  "time"
 
