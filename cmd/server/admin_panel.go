@@ -99,3 +99,12 @@ func (a *App) adminPanel(w http.ResponseWriter, r *http.Request) {
   http.NotFound(w,r)
  }
 }
+
+func customerTariffAmount(plan string,count int64)(int64,error) {
+ if count<1||count>9223372036854775807/2000 {return 0,fmt.Errorf("customer count is outside the supported range")}
+ switch plan {
+ case "private": return count*1000,nil
+ case "full": return count*2000,nil
+ default: return 0,fmt.Errorf("unknown customer plan")
+ }
+}
