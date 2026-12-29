@@ -2207,3 +2207,52 @@ func (ms *MessageStore) GetReferralStats(
 }
 
 
+
+
+// NoAlibiSubscriberSummary is the minimal account information shown to the service owner.
+type NoAlibiSubscriberSummary struct {
+	UserID int64 `json:"user_id"`
+	Username string `json:"username"`
+	FullName string `json:"full_name"`
+	CreatedAt time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	TrialEndsAt *time.Time `json:"trial_ends_at"`
+	SubscriptionUntil *time.Time `json:"subscription_until"`
+	ReferralBonusUntil *time.Time `json:"referral_bonus_until"`
+	BusinessConnected bool `json:"business_connected"`
+}
+
+func (ms *MessageStore) ListSubscribersForAdmin(ctx context.Context, search string) ([]NoAlibiSubscriberSummary, error) {
+	pattern := "%"
+	if q := strings.TrimSpace(search); q != "" { pattern = "%" + strings.ToLower(q) + "%" }
+	rows, err := ms.db.Query(ctx, `
+		SELECT s.user_id, COALESCE(s.username,''), COALESCE(s.full_name,''),
+		       s.created_at, s.last_seen_at, s.trial_ends_at, s.subscription_until,
+		       s.referral_bonus_until,
+		       EXISTS (SELECT 1 FROM business_accounts ba WHERE ba.owner_user_id=s.user_id AND ba.is_enabled=TRUE)
+		FROM bot_subscribers s
+		WHERE $1='%' OR CAST(s.user_id AS TEXT) LIKE $1 OR LOWER(COALESCE(s.username,'')) LIKE $1 OR LOWER(COALESCE(s.full_name,'')) LIKE $1
+		ORDER BY s.last_seen_at DESC, s.user_id DESC
+		LIMIT 500`, pattern)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	out := make([]NoAlibiSubscriberSummary, 0)
+	for rows.Next() {
+		var item NoAlibiSubscriberSummary
+		if err := rows.Scan(&item.UserID,&item.Username,&item.FullName,&item.CreatedAt,&item.LastSeenAt,&item.TrialEndsAt,&item.SubscriptionUntil,&item.ReferralBonusUntil,&item.BusinessConnected); err != nil { return nil, err }
+		out = append(out,item)
+	}
+	return out, rows.Err()
+}
+
+func (ms *MessageStore) GrantSubscriberSubscription(ctx context.Context, userID int64, months int) (time.Time, error) {
+	if userID <= 0 || (months != 1 && months != 2 && months != 3) { return time.Time{}, errors.New("invalid user id or subscription duration") }
+	var expires time.Time
+	err := ms.db.QueryRow(ctx, `
+		UPDATE bot_subscribers
+		SET subscription_until = GREATEST(COALESCE(subscription_until, NOW()), NOW()) + make_interval(months => $2),
+		    updated_at = NOW()
+		WHERE user_id = $1
+		RETURNING subscription_until`, userID, months).Scan(&expires)
+	return expires, err
+}

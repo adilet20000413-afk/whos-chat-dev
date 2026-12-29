@@ -24,3 +24,22 @@
 .primary,.danger{border:0;border-radius:10px;padding:12px 14px;font:inherit;font-weight:650}
 .primary{background:#2481cc;color:white}
 .danger{background:#fff0ef;color:#b42318}
+
+.owner-client-add{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:20;width:min(calc(100% - 32px),728px);border:0;border-radius:14px;padding:15px 18px;background:#1687e8;color:#fff;font:inherit;font-weight:750;font-size:15px;box-shadow:0 6px 22px #1267b544;cursor:pointer}.owner-client-add:active{background:#096fc9;transform:translateX(-50%) scale(.99)}#adminContent{padding-bottom:76px}
+
+/* Voice messages and tappable Telegram sticker packs */
+.bubble audio.voiceMessage{display:block;width:min(100%,300px);min-width:230px;height:42px;margin-top:8px;accent-color:#2481cc}
+.stickerTap{display:inline-flex;align-items:center;justify-content:center;max-width:100%;border-radius:14px;text-decoration:none;cursor:pointer;touch-action:manipulation}
+.stickerTap:active{transform:scale(.96)}
+.stickerTap .sticker{pointer-events:none}
+
+
+/* Separate account chat directory into private chats, groups and channels */
+.chatFilters{display:flex;gap:7px;overflow-x:auto;padding:2px 0 10px}
+.chatFilter{flex:none;border:1px solid #dce5ed;border-radius:999px;background:#fff;color:#536474;padding:8px 12px;font:600 12px system-ui}
+.chatFilter.active{background:#2481cc;border-color:#2481cc;color:#fff}
+.chatSectionTitle{font-size:13px;font-weight:750;color:#647687;padding:10px 2px 2px}
+.chatItem{background:#fff;border:1px solid #e3e9ef;border-radius:13px;padding:8px 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chatItem .chatOpen{flex:1;min-width:190px;border:0;background:transparent;padding:5px 2px}
+.chatLink{display:inline-flex;align-items:center;justify-content:center;padding:8px 10px;border-radius:9px;background:#e8f3fc;color:#1674b9;text-decoration:none;font-size:12px;font-weight:700;white-space:nowrap}
+.chatLink.disabled{background:#f0f2f4;color:#89949e}

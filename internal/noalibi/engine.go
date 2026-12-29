@@ -109,3 +109,12 @@ func (e *Engine) Close(ctx context.Context) error {
 	if e.store != nil { e.store.Close() }
 	return err
 }
+
+func (e *Engine) ListSubscribersForAdmin(ctx context.Context, search string) ([]NoAlibiSubscriberSummary, error) {
+	if e == nil || e.store == nil { return nil, errors.New("NO ALIBI is not initialized") }
+	return e.store.ListSubscribersForAdmin(ctx, search)
+}
+func (e *Engine) GrantSubscriberSubscription(ctx context.Context, userID int64, months int) (time.Time, error) {
+	if e == nil || e.store == nil { return time.Time{}, errors.New("NO ALIBI is not initialized") }
+	return e.store.GrantSubscriberSubscription(ctx, userID, months)
+}

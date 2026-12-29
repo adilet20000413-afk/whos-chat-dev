@@ -169,13 +169,22 @@ if !strings.HasPrefix(text, "/") {
 			businessStatus = "Подключён ✅"
 		}
 
+		accessStatus := "Нет активной подписки"
+		if info.SubscriptionUntil != nil && info.SubscriptionUntil.After(time.Now()) {
+			accessStatus = "Premium до " + info.SubscriptionUntil.Format("02.01.2006") + " ✅"
+		} else if info.TrialEndsAt != nil && info.TrialEndsAt.After(time.Now()) {
+			accessStatus = "Тестовый доступ до " + info.TrialEndsAt.Format("02.01.2006") + " ✅"
+		} else if info.ReferralBonusUntil != nil && info.ReferralBonusUntil.After(time.Now()) {
+			accessStatus = "Бонусный доступ до " + info.ReferralBonusUntil.Format("02.01.2006") + " ✅"
+		}
 		accountText := fmt.Sprintf(
 			"👤 <b>Личный кабинет</b>\n\n"+
 				"🆔 ID: <code>%d</code>\n"+
 				"🔌 Telegram Business: %s\n"+
-				"🔓 Доступ: Бесплатный ✅",
+				"🔓 Доступ: %s",
 			info.UserID,
 			businessStatus,
+			accessStatus,
 		)
 
 		sendNotification(ctx, b, userID, accountText)
