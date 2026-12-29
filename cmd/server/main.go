@@ -171,8 +171,8 @@ func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
   if count>=3 { return ErrBusinessAccountLimit }
  }
  _,err=tx.Exec(ctx,`INSERT INTO business_accounts(connection_id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,can_reply,sharing_enabled)
- VALUES($1,$2,$3,$4,$5,$6,$7,FALSE)
- ON CONFLICT(connection_id) DO UPDATE SET owner_user_id=EXCLUDED.owner_user_id,owner_username=EXCLUDED.owner_username,owner_first_name=EXCLUDED.owner_first_name,is_enabled=EXCLUDED.is_enabled,can_read_messages=EXCLUDED.can_read_messages,can_reply=EXCLUDED.can_reply,sharing_enabled=CASE WHEN EXCLUDED.is_enabled THEN business_accounts.sharing_enabled ELSE FALSE END,updated_at=NOW()`,
+ VALUES($1,$2,$3,$4,$5,$6,$7,$5 AND $6)
+ ON CONFLICT(connection_id) DO UPDATE SET owner_user_id=EXCLUDED.owner_user_id,owner_username=EXCLUDED.owner_username,owner_first_name=EXCLUDED.owner_first_name,is_enabled=EXCLUDED.is_enabled,can_read_messages=EXCLUDED.can_read_messages,can_reply=EXCLUDED.can_reply,sharing_enabled=(EXCLUDED.is_enabled AND EXCLUDED.can_read_messages),updated_at=NOW()`,
  c.ID,c.User.ID,c.User.Username,c.User.FirstName,c.IsEnabled,c.Rights.CanReadMessages,c.Rights.CanReply)
  if err!=nil{return err}; return tx.Commit(ctx)
 }
