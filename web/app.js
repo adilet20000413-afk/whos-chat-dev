@@ -68,6 +68,17 @@ async function loadAdminPanel(){
  try{
   const data=await api("/api/admin/overview");$("adminNav").classList.remove("hidden");host.replaceChildren();
   if(data.role==="root"){
+   const ownerBox=sectionTitle("👑 Мои клиенты","Приглашайте клиентов напрямую. Лимита по количеству нет.");
+   const ownerMonths=node("select","admin-input");ownerMonths.append(new Option("1 месяц","1"),new Option("2 месяца","2"),new Option("3 месяца","3"));ownerMonths.value="3";
+   const ownerLink=node("div","admin-row-info",data.owner_invite_link?"Ваша ссылка: "+data.owner_invite_link:"Личная ссылка ещё не создана.");
+   const ownerCopy=node("button","secondary","Копировать ссылку");ownerCopy.disabled=!data.owner_invite_link;
+   if(data.owner_invite_link)ownerCopy.onclick=()=>navigator.clipboard?.writeText(data.owner_invite_link);
+   const ownerInvite=node("button","primary",data.owner_invite_link?"🔄 Обновить мою ссылку":"➕ Создать мою ссылку");
+   ownerInvite.onclick=async()=>{try{const result=await adminPost("/api/admin/owner-invite",{months:Number(ownerMonths.value)});ownerLink.textContent="Ваша ссылка: "+result.invite_link;ownerCopy.disabled=false;ownerCopy.onclick=()=>navigator.clipboard?.writeText(result.invite_link);alert("Личная ссылка владельца создана.")}catch(e){alert(e.message)}};
+   ownerBox.append(ownerMonths,ownerInvite,ownerLink,ownerCopy);
+   const ownerList=sectionTitle("Мои клиенты · "+(data.owner_customer_count||0),"");
+   if(!(data.owner_customers||[]).length)ownerList.append(node("div","empty","Пока нет клиентов, приглашённых владельцем."));
+   (data.owner_customers||[]).forEach(c=>{const row=node("div","admin-row");row.append(node("div","admin-row-info",(c.first_name||"Клиент")+" · ID "+c.telegram_user_id),node("small","",(c.status||"ожидает")+" · "+(c.expires_at?new Date(c.expires_at).toLocaleDateString():"")));ownerList.append(row)});
    const summary=sectionTitle("Администраторы","Всего: "+data.admin_count);
    summary.append(node("p","admin-muted","Добавляйте администраторов вручную. Лицензия каждого админа — 5 000 сом за год (оплата вне бота)."));
    const form=sectionTitle("Добавить администратора","Укажите Telegram ID, лимит приглашений и срок архива для каждого приглашённого клиента.");
@@ -76,7 +87,7 @@ async function loadAdminPanel(){
    const months=node("select","admin-input");months.append(new Option("1 ай","1"),new Option("2 ай","2"),new Option("3 ай","3"));
    const add=node("button","primary","➕ Админди кошуу");
    add.onclick=async()=>{try{const result=await adminPost("/api/admin/admins",{telegram_user_id:Number(id.value),customer_limit:Number(limit.value),months:Number(months.value)});if(result.invite_link)alert("Админ кошулду. Жеке шилтеме:\\n"+result.invite_link);else alert("Админ кошулду.");await loadAdminPanel()}catch(e){alert(e.message)}};
-   form.append(id,limit,months,add);host.append(summary,form);
+   form.append(id,limit,months,add);host.append(ownerBox,ownerList,summary,form);
    const list=sectionTitle("Админдердин тизмеси","");
    if(!data.admins.length)list.append(node("div","empty","Администраторлор азырынча жок."));
    data.admins.forEach(a=>{const item=node("div","admin-row");const info=node("div","admin-row-info");info.append(node("strong","",a.first_name||("ID "+a.telegram_user_id)),node("small","", "ID "+a.telegram_user_id+" · кардарлар: "+a.customers+"/"+a.customer_limit+" · лицензия: "+(a.license_expires_at?new Date(a.license_expires_at).toLocaleDateString():"жок")));if(a.invite_link){const link=node("small","admin-muted","Жеке шилтеме: "+a.invite_link+"\\nКардарга жөнөтөрдөн мурун төмөнкү нускаманы бериңиз: @WhosChatBot ботун Telegram Business аккаунтуна кошуп, билдирүүлөрдү окууга уруксат берсин.");const copy=node("button","secondary","Шилтемени көчүрүү");copy.onclick=()=>navigator.clipboard?.writeText(a.invite_link);info.append(link,copy)}const remove=node("button","danger","Өчүрүү");remove.onclick=async()=>{if(!confirm("Бул администраторду өчүрөсүзбү?"))return;try{await adminPost("/api/admin/admins?telegram_user_id="+a.telegram_user_id,null,"DELETE");await loadAdminPanel()}catch(e){alert(e.message)}};item.append(info,remove);list.append(item)});
