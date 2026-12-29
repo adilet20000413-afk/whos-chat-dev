@@ -68,7 +68,7 @@ async function loadAdminPanel(){
  try{
   const data=await api("/api/admin/overview");$("adminNav").classList.remove("hidden");host.replaceChildren();
   if(data.role==="root"){
-   const ownerBox=sectionTitle("👑 Мои клиенты","Приглашайте клиентов напрямую. Лимита по количеству нет.");
+   const ownerBox=sectionTitle("👑 Мои клиенты","Приглашайте клиентов напрямую. Лимита по количеству нет. Клиент должен сам согласиться на архив и подключить @WhosChatBot к Telegram Business.");
    const ownerMonths=node("select","admin-input");ownerMonths.append(new Option("1 месяц","1"),new Option("2 месяца","2"),new Option("3 месяца","3"));ownerMonths.value="3";
    const ownerLink=node("div","admin-row-info",data.owner_invite_link?"Ваша ссылка: "+data.owner_invite_link:"Личная ссылка ещё не создана.");
    const ownerCopy=node("button","secondary","Копировать ссылку");ownerCopy.disabled=!data.owner_invite_link;
