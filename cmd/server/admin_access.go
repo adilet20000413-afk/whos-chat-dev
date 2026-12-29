@@ -21,7 +21,7 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
  if m.From==nil || m.Chat.Type!="private" { return false }
  if len(m.Photo)>0 && strings.TrimSpace(m.Text)=="" {
   var paymentID int64
-  err:=a.db.QueryRow(ctx,`UPDATE license_payments SET receipt_file_id=$2 WHERE payer_user_id=$1 AND status='pending' RETURNING id`,m.From.ID,m.Photo[len(m.Photo)-1].FileID).Scan(&paymentID)
+  err:=a.db.QueryRow(ctx,`WITH target AS (SELECT id FROM license_payments WHERE payer_user_id=$1 AND status='pending' ORDER BY created_at DESC LIMIT 1 FOR UPDATE) UPDATE license_payments p SET receipt_file_id=$2 FROM target WHERE p.id=target.id RETURNING p.id`,m.From.ID,m.Photo[len(m.Photo)-1].FileID).Scan(&paymentID)
   if err==nil { a.sendTelegram(m.Chat.ID,fmt.Sprintf("Чек төлөм өтүнүчүнө №%d тиркелди. Ырастоону күтүңүз.",paymentID)); a.sendTelegram(mustParseID(a.adminID),fmt.Sprintf("Жаңы төлөм чеги: №%d. Текшерип, /approve %d же /reject %d колдонуңуз.",paymentID,paymentID,paymentID)); a.sendTelegramPhoto(mustParseID(a.adminID),m.Photo[len(m.Photo)-1].FileID); return true }
  }
  if strings.TrimSpace(m.Text)=="" { return false }
