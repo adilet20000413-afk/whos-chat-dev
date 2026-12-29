@@ -1,6 +1,7 @@
 package main
 
 import (
+ "bytes"
  "context"
  "crypto/hmac"
  "crypto/sha256"
@@ -285,22 +286,27 @@ func (a *App) media(w http.ResponseWriter,r *http.Request){
  if !a.authorize(w,r){return}
  if a.token==""{http.Error(w,"bot token missing",503);return}
  mid,err:=strconv.ParseInt(r.URL.Query().Get("message_id"),10,64);if err!=nil{http.Error(w,"invalid message_id",400);return}
- var fileID,storedMIME string; var storedBytes []byte
- err=a.db.QueryRow(r.Context(),`SELECT m.media_file_id,COALESCE(m.media_mime_type,''),m.media_bytes FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND m.media_file_id<>''`,mid).Scan(&fileID,&storedMIME,&storedBytes)
+ var fileID,storedMIME,kind string; var storedBytes []byte
+ err=a.db.QueryRow(r.Context(),`SELECT m.media_file_id,COALESCE(m.media_mime_type,''),m.media_kind,m.media_bytes FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE m.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND m.media_file_id<>''`,mid).Scan(&fileID,&storedMIME,&kind,&storedBytes)
  if err!=nil{http.Error(w,"media not found",404);return}
- if len(storedBytes)>0 {ct:=storedMIME;if ct==""{ct="application/octet-stream"};w.Header().Set("Content-Type",ct);w.Header().Set("Cache-Control","private, max-age=300");w.Header().Set("Content-Length",strconv.Itoa(len(storedBytes)));_,_=w.Write(storedBytes);return}
- client:=&http.Client{Timeout:20*time.Second}
- apiURL:="https://api.telegram.org/bot"+a.token+"/getFile?file_id="+url.QueryEscape(fileID)
- resp,err:=client.Get(apiURL);if err!=nil{http.Error(w,"telegram unavailable",502);return};defer resp.Body.Close()
- var payload struct{OK bool `json:"ok"`;Result struct{FilePath string `json:"file_path"`} `json:"result"`}
- if resp.StatusCode!=http.StatusOK||json.NewDecoder(resp.Body).Decode(&payload)!=nil||!payload.OK||payload.Result.FilePath==""{http.Error(w,"telegram file unavailable",502);return}
- fileURL:="https://api.telegram.org/file/bot"+a.token+"/"+payload.Result.FilePath
- fr,err:=client.Get(fileURL);if err!=nil{http.Error(w,"telegram download failed",502);return};defer fr.Body.Close()
- if fr.StatusCode!=200{http.Error(w,"telegram download failed",502);return}
- data,err:=io.ReadAll(io.LimitReader(fr.Body,(20<<20)+1));if err!=nil{http.Error(w,"telegram download failed",502);return}
- if len(data)>20<<20 {http.Error(w,"media exceeds Telegram Bot API download limit",413);return}
- ct:=fr.Header.Get("Content-Type");if ct==""{ct="application/octet-stream"};w.Header().Set("Content-Type",ct);w.Header().Set("Cache-Control","private, max-age=300");w.Header().Set("Content-Length",strconv.Itoa(len(data)))
- _,_=w.Write(data)
+ data:=storedBytes
+ mimeType:=mediaContentType(storedMIME,kind)
+ if len(data)==0 {
+  client:=&http.Client{Timeout:30*time.Second}
+  apiURL:="https://api.telegram.org/bot"+a.token+"/getFile?file_id="+url.QueryEscape(fileID)
+  req,reqErr:=http.NewRequestWithContext(r.Context(),http.MethodGet,apiURL,nil);if reqErr!=nil{http.Error(w,"telegram unavailable",502);return}
+  resp,requestErr:=client.Do(req);if requestErr!=nil{http.Error(w,"telegram unavailable",502);return};defer resp.Body.Close()
+  var payload struct{OK bool `json:"ok"`;Result struct{FilePath string `json:"file_path"`} `json:"result"`}
+  if resp.StatusCode!=http.StatusOK||json.NewDecoder(resp.Body).Decode(&payload)!=nil||!payload.OK||payload.Result.FilePath==""{http.Error(w,"telegram file unavailable",502);return}
+  fileURL:="https://api.telegram.org/file/bot"+a.token+"/"+payload.Result.FilePath
+  fileReq,requestErr:=http.NewRequestWithContext(r.Context(),http.MethodGet,fileURL,nil);if requestErr!=nil{http.Error(w,"telegram download failed",502);return}
+  fr,requestErr:=client.Do(fileReq);if requestErr!=nil{http.Error(w,"telegram download failed",502);return};defer fr.Body.Close()
+  if fr.StatusCode!=http.StatusOK{http.Error(w,"telegram download failed",502);return}
+  data,err=io.ReadAll(io.LimitReader(fr.Body,(20<<20)+1));if err!=nil{http.Error(w,"telegram download failed",502);return}
+  if len(data)>20<<20{http.Error(w,"media exceeds Telegram Bot API download limit",413);return}
+  mimeType=mediaContentType(fr.Header.Get("Content-Type"),kind)
+ }
+ serveMediaContent(w,r,data,mimeType,kind)
 }
 
 func (a *App) downloadTelegramMedia(ctx context.Context,fileID string)([]byte,string,error){
@@ -323,12 +329,42 @@ func (a *App) revisionMedia(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodGet {http.Error(w,"method not allowed",405);return}
  if !a.authorize(w,r){return}
  rid,err:=strconv.ParseInt(r.URL.Query().Get("revision_id"),10,64);if err!=nil{http.Error(w,"invalid revision_id",400);return}
- var fileID,mime string;var data []byte
- err=a.db.QueryRow(r.Context(),`SELECT v.media_file_id,COALESCE(v.media_mime_type,''),v.media_bytes FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE v.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND v.media_file_id<>''`,rid).Scan(&fileID,&mime,&data)
+ var fileID,mime,kind string;var data []byte
+ err=a.db.QueryRow(r.Context(),`SELECT v.media_file_id,COALESCE(v.media_mime_type,''),v.media_kind,v.media_bytes FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id WHERE v.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE AND v.media_file_id<>''`,rid).Scan(&fileID,&mime,&kind,&data)
  if err!=nil{http.Error(w,"revision media not found",404);return}
- if len(data)==0 {var detected string;var downloadErr error;data,detected,downloadErr=a.downloadTelegramMedia(r.Context(),fileID);if downloadErr!=nil{http.Error(w,"archived revision media unavailable",502);return};if mime==""{mime=detected}}
- if mime==""{mime="application/octet-stream"}
- w.Header().Set("Content-Type",mime);w.Header().Set("Cache-Control","private, max-age=300");w.Header().Set("Content-Length",strconv.Itoa(len(data)));_,_=w.Write(data)
+ if len(data)==0 {var detected string;var downloadErr error;data,detected,downloadErr=a.downloadTelegramMedia(r.Context(),fileID);if downloadErr!=nil{http.Error(w,"archived revision media unavailable",502);return};mime=mediaContentType(firstNonEmpty(detected,mime),kind)}
+ serveMediaContent(w,r,data,mediaContentType(mime,kind),kind)
+}
+
+func mediaContentType(candidate,kind string)string{
+ candidate=strings.TrimSpace(strings.Split(candidate,";")[0])
+ if candidate!=""&&candidate!="application/octet-stream"{return candidate}
+ switch kind{
+ case "video","video_note","animation","sticker_video":return "video/mp4"
+ case "photo":return "image/jpeg"
+ case "voice":return "audio/ogg"
+ case "audio":return "audio/mpeg"
+ case "sticker":return "image/webp"
+ case "sticker_animated":return "application/x-tgsticker"
+ case "document":return "application/octet-stream"
+ }
+ return "application/octet-stream"
+}
+
+func serveMediaContent(w http.ResponseWriter,r *http.Request,data []byte,contentType,kind string){
+ if contentType==""{contentType=mediaContentType("",kind)}
+ w.Header().Set("Content-Type",contentType)
+ w.Header().Set("Cache-Control","private, max-age=300")
+ w.Header().Set("Accept-Ranges","bytes")
+ name:="media"
+ switch kind{
+ case "video","video_note","animation","sticker_video":name+=".mp4"
+ case "photo":name+=".jpg"
+ case "voice":name+=".ogg"
+ case "audio":name+=".mp3"
+ case "sticker":name+=".webp"
+ }
+ http.ServeContent(w,r,name,time.Time{},bytes.NewReader(data))
 }
 
 func configureMiniAppMenu(token,miniURL,adminID string)error{
