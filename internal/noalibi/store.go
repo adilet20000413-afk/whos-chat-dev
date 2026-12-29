@@ -206,7 +206,8 @@ func (ms *MessageStore) initSchema(ctx context.Context) error {
 			caption TEXT NOT NULL DEFAULT '',
 			media_type TEXT,
 			media_file_id TEXT,
-			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`CREATE TABLE IF NOT EXISTS business_accounts (
 			business_connection_id TEXT PRIMARY KEY,
@@ -229,6 +230,8 @@ func (ms *MessageStore) initSchema(ctx context.Context) error {
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+		`ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_captured_at TIMESTAMPTZ`,
+		`ALTER TABLE message_events ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
 		`ALTER TABLE bot_subscribers ADD COLUMN IF NOT EXISTS delivery_chat_id BIGINT`,
 		`ALTER TABLE bot_subscribers ADD COLUMN IF NOT EXISTS trial_started_at TIMESTAMPTZ`,
 `ALTER TABLE bot_subscribers ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ`,
@@ -251,6 +254,9 @@ func (ms *MessageStore) initSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_messages_conversation_message_date ON messages (conversation_id, message_date DESC, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_pending_media ON messages (updated_at DESC) WHERE media_type IS NOT NULL AND media_file_id IS NOT NULL AND media_bytes IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_message_events_conversation_created ON message_events (conversation_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_message_events_archived_at ON message_events (archived_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_updated_at ON messages (updated_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_media_captured_at ON messages (media_captured_at) WHERE media_bytes IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_conversations_updated_at ON conversations (updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_business_accounts_owner_user_id ON business_accounts (owner_user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_business_accounts_last_seen_at ON business_accounts (last_seen_at DESC)`,
