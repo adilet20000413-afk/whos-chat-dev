@@ -102,7 +102,7 @@ func (a *App) handleAccessCommand(ctx context.Context,m TGMessage) bool {
   var licenseExpiry time.Time
   err=a.db.QueryRow(ctx,`SELECT license_expires_at FROM service_admins WHERE telegram_user_id=$1 AND is_active=TRUE AND license_expires_at>NOW()`,adminID).Scan(&licenseExpiry)
   if err!=nil{a.sendTelegram(m.Chat.ID,"Кардардын уруксатын берүү үчүн администратордун лицензиясы активдүү болушу керек.");return true}
-  _,err=a.db.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,approved_by,expires_at) VALUES($1,$2,'full','active',0,NOW(),$3,$4) ON CONFLICT DO NOTHING`,adminID,customerID,m.From.ID,licenseExpiry)
+  _,err=a.db.Exec(ctx,`INSERT INTO archive_entitlements(admin_user_id,customer_user_id,plan,status,amount_som,approved_at,approved_by,expires_at) VALUES($1,$2,'full','active',0,NOW(),$3,$4) ON CONFLICT(admin_user_id,customer_user_id) DO UPDATE SET status='active',expires_at=EXCLUDED.expires_at,approved_at=NOW(),approved_by=EXCLUDED.approved_by`,adminID,customerID,m.From.ID,licenseExpiry)
   if err!=nil {
    _,err=a.db.Exec(ctx,`UPDATE archive_entitlements SET status='active',expires_at=$3,approved_at=NOW(),approved_by=$4 WHERE admin_user_id=$1 AND customer_user_id=$2`,adminID,customerID,licenseExpiry,m.From.ID)
   }
