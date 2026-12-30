@@ -13,9 +13,14 @@ function showChatSection(section){
  $("chatMedia").classList.toggle("hidden",section!=="media");
  $("showMessages").classList.toggle("active",section==="messages");
  $("showMedia").classList.toggle("active",section==="media");
+ $("chatHistory").classList.toggle("hidden",section!=="history");
+ $("showHistory").classList.toggle("active",section==="history");
 }
 $("showMessages").addEventListener("click",()=>showChatSection("messages"));
 $("showMedia").addEventListener("click",()=>showChatSection("media"));
+$("showHistory").addEventListener("click",()=>loadChatHistory());
+let currentChatId=null;
+async function loadChatHistory(){showChatSection("history");const box=$("historyItems");box.replaceChildren(safe("div","empty","Загружаем историю…"));try{const rows=await api("/api/history?chat_id="+encodeURIComponent(currentChatId));box.replaceChildren();if(!rows.length)box.append(safe("div","empty","История изменений пуста."));rows.forEach(x=>{const card=safe("article","adminCard");card.append(safe("strong","",x.type==="deleted"?"Сообщение удалено":"Сообщение изменено"),safe("small","muted",new Date(x.changed_at).toLocaleString("ru-RU")),safe("p","muted","До: "+(x.old_text||"—")),safe("p","muted","После: "+(x.new_text||"—")));box.append(card)})}catch(err){box.replaceChildren(safe("div","empty",err.message))}}
 function mediaLabel(kind){return ({photo:"Фото",video:"Видео",video_note:"Видеосообщение",animation:"Анимация",document:"Документ",voice:"Голосовое сообщение",audio:"Аудио",sticker:"Стикер",sticker_video:"Видеостикер",sticker_animated:"Анимированный стикер"})[kind]||"Медиа"}
 async function renderChatMedia(kind="all"){
  const target=$("chatMediaItems");target.replaceChildren();
@@ -40,7 +45,7 @@ async function renderChatMedia(kind="all"){
  }
 }
 async function openChat(chatId,title){
- clearMediaUrls();activeMediaRows=[];
+ clearMediaUrls();activeMediaRows=[];currentChatId=chatId;
  const modal=$("chatModal"),list=$("chatMessages");
  $("chatModalTitle").textContent=title||"Чат";$("chatModalMeta").textContent="Загрузка переписки…";
  list.replaceChildren(safe("div","empty","Загружаем сообщения…"));$("chatMediaItems").replaceChildren();
@@ -62,6 +67,7 @@ async function openChat(chatId,title){
   $("showMedia").textContent="Медиа ("+rows.filter(m=>["photo","video","document","voice","audio"].includes(m.media_kind)).length+")";
  }catch(err){$("chatModalMeta").textContent="Не удалось загрузить переписку";list.replaceChildren(safe("div","empty",err.message))}
 }
+$("exportChat").addEventListener("click",async()=>{if(!currentChatId)return;try{const response=await fetch("/api/export?chat_id="+encodeURIComponent(currentChatId),{headers:{"X-Telegram-Init-Data":initData}});if(!response.ok)throw Error("Не удалось экспортировать архив");const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="whos-chat-"+currentChatId+".csv";a.click();URL.revokeObjectURL(url)}catch(err){alert(err.message)}});
 document.querySelectorAll(".mediaFilter").forEach(button=>button.addEventListener("click",()=>{
  document.querySelectorAll(".mediaFilter").forEach(x=>x.classList.toggle("active",x===button));
  renderChatMedia(button.dataset.kind);
