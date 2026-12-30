@@ -86,8 +86,8 @@ func (a *App) inviteStart(ctx context.Context,chatID,userID int64,code string) {
  }
  if status!="active" || adminID==nil { a.sendTelegram(chatID,"Приглашение недействительно или лицензия неактивна."); return }
  if *adminID==userID { a.sendTelegram(chatID,"Вы уже администратор WHO'S CHAT. Откройте Mini App в меню бота."); return }
- _,err=tx.Exec(ctx,"INSERT INTO customer_assignments(customer_user_id,admin_license_id) VALUES($1,$2) ON CONFLICT(customer_user_id) DO UPDATE SET admin_license_id=EXCLUDED.admin_license_id",userID,licenseID)
- if err==nil { _,err=tx.Exec(ctx,"UPDATE business_accounts SET assigned_admin_license_id=$1 WHERE owner_user_id=$2",licenseID,userID) }
+ _,err=tx.Exec(ctx,"INSERT INTO customer_assignments(customer_user_id,admin_license_id) VALUES($1,$2) ON CONFLICT(customer_user_id) DO NOTHING",userID,licenseID)
+ if err==nil { _,err=tx.Exec(ctx,"UPDATE business_accounts SET assigned_admin_license_id=(SELECT admin_license_id FROM customer_assignments WHERE customer_user_id=$1) WHERE owner_user_id=$1",userID) }
  if err==nil { err=tx.Commit(ctx) }; if err!=nil { a.sendTelegram(chatID,"Не удалось привязать аккаунт. Попробуйте позже."); return }
  a.sendTelegram(chatID,"Вы подключены как клиент WHO'S CHAT. Подключите Telegram Business и отправьте /share для явного разрешения на архивирование. Панель администратора вам недоступна.")
 }
