@@ -58,6 +58,7 @@ func main() {
  mux.HandleFunc("/telegram/webhook",a.webhook)
  mux.HandleFunc("/api/me",a.me)
  mux.HandleFunc("/api/admins",a.admins)
+ mux.HandleFunc("/api/customers",a.customers)
  mux.HandleFunc("/api/accounts",a.accounts)
  mux.HandleFunc("/api/chats",a.chats)
  mux.HandleFunc("/api/messages",a.messages)
