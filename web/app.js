@@ -1,6 +1,6 @@
 const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();const initData=tg?.initData||"";const headers={"X-Telegram-Init-Data":initData,"Content-Type":"application/json"};const $=id=>document.getElementById(id);let me=null,admins=[],myLink="";
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{...headers,...opts.headers}});const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||data.message||"Ошибка сервера: "+r.status);return data}
-function show(id){["loading","ownerView","adminView","clientView"].forEach(x=>$(x).classList.toggle("hidden",x!==id))}
+function show(id){["loading","ownerView","adminView"].forEach(x=>$(x).classList.toggle("hidden",x!==id))}
 function money(n){return new Intl.NumberFormat("ru-RU").format(n)+" сом"}
 function updateTotal(){const n=Number($("count").value),p=Math.max(0,Number($("price").value)||0);$("countValue").textContent=n;$("totalPrice").textContent=money(n*p)}
 $("count").addEventListener("input",updateTotal);$("price").addEventListener("input",updateTotal);
