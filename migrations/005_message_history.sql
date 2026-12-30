@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS message_history (id BIGSERIAL PRIMARY KEY,message_id BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,event_type TEXT NOT NULL CHECK(event_type IN ('edited','deleted')),old_text TEXT NOT NULL DEFAULT '',new_text TEXT NOT NULL DEFAULT '',changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS idx_message_history_message ON message_history(message_id,changed_at DESC);

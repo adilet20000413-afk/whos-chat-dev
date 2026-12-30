@@ -42,10 +42,10 @@ func (a *App) me(w http.ResponseWriter,r *http.Request) {
  uid,role,ok:=a.authUser(w,r); if !ok{return}
  bot:=strings.TrimPrefix(os.Getenv("BOT_USERNAME"),"@")
  if role=="owner" { writeJSON(w,200,map[string]any{"role":"owner","bot_username":bot}); return }
- var id int64; var code string; var months,customers int; var expires time.Time
- err:=a.db.QueryRow(r.Context(),"SELECT l.id,l.invite_code,l.duration_months,l.expires_at,COUNT(c.customer_user_id) FROM admin_licenses l LEFT JOIN customer_assignments c ON c.admin_license_id=l.id WHERE l.telegram_user_id=$1 AND l.status='active' AND l.expires_at>NOW() GROUP BY l.id",uid).Scan(&id,&code,&months,&expires,&customers)
+ var id int64; var code string; var months,customers int; var expires time.Time; var allowPrivate,allowGroups bool
+ err:=a.db.QueryRow(r.Context(),"SELECT l.id,l.invite_code,l.duration_months,l.expires_at,COUNT(c.customer_user_id),l.allow_private_chats,l.allow_groups_channels FROM admin_licenses l LEFT JOIN customer_assignments c ON c.admin_license_id=l.id WHERE l.telegram_user_id=$1 AND l.status='active' AND l.expires_at>NOW() GROUP BY l.id",uid).Scan(&id,&code,&months,&expires,&customers,&allowPrivate,&allowGroups)
  if err!=nil { http.Error(w,"admin license inactive or expired",403); return }
- writeJSON(w,200,map[string]any{"role":"admin","id":id,"invite_code":code,"months":months,"expires_at":expires,"customers":customers,"bot_username":bot})
+ writeJSON(w,200,map[string]any{"role":"admin","id":id,"invite_code":code,"months":months,"expires_at":expires,"customers":customers,"allow_private_chats":allowPrivate,"allow_groups_channels":allowGroups,"bot_username":bot})
 }
 
 func (a *App) admins(w http.ResponseWriter,r *http.Request) {
@@ -60,14 +60,14 @@ func (a *App) admins(w http.ResponseWriter,r *http.Request) {
   writeJSON(w,200,out); return
  }
  if r.Method!=http.MethodPost { http.Error(w,"method not allowed",405); return }
- var req struct { Count int `json:"count"`; Months int `json:"months"`; Price float64 `json:"price_som"` }
+ var req struct { Count int `json:"count"`; Months int `json:"months"`; Price float64 `json:"price_som"`; AllowPrivate bool `json:"allow_private_chats"`; AllowGroups bool `json:"allow_groups_channels"` }
  r.Body=http.MaxBytesReader(w,r.Body,1<<20)
  if json.NewDecoder(r.Body).Decode(&req)!=nil || req.Count<1 || req.Count>10 || req.Months<1 || req.Months>3 || req.Price<0 || req.Price>10000000 { http.Error(w,"invalid license settings",400); return }
  bot:=strings.TrimPrefix(os.Getenv("BOT_USERNAME"),"@"); if bot=="" { http.Error(w,"BOT_USERNAME is not configured",503); return }
  tx,err:=a.db.Begin(r.Context()); if err!=nil { http.Error(w,"database error",500); return }; defer tx.Rollback(r.Context())
  out:=make([]map[string]any,0,req.Count)
  for i:=0;i<req.Count;i++ { b:=make([]byte,12); if _,err=rand.Read(b);err!=nil { http.Error(w,"random code generation failed",500); return }; code:=hex.EncodeToString(b); var id int64
-  if err=tx.QueryRow(r.Context(),"INSERT INTO admin_licenses(invite_code,duration_months,price_som) VALUES($1,$2,$3) RETURNING id",code,req.Months,req.Price).Scan(&id);err!=nil { http.Error(w,"database error",500); return }
+  if err=tx.QueryRow(r.Context(),"INSERT INTO admin_licenses(invite_code,duration_months,price_som,allow_private_chats,allow_groups_channels) VALUES($1,$2,$3,$4,$5) RETURNING id",code,req.Months,req.Price,req.AllowPrivate,req.AllowGroups).Scan(&id);err!=nil { http.Error(w,"database error",500); return }
   out=append(out,map[string]any{"id":id,"invite_code":code,"status":"pending","months":req.Months,"price_som":req.Price,"customers":0,"link":"https://t.me/"+bot+"?start=admin_"+code})
  }
  if err=tx.Commit(r.Context());err!=nil { http.Error(w,"database error",500); return }; writeJSON(w,201,out)
@@ -96,6 +96,12 @@ func (a *App) accountAllowed(ctx context.Context,uid int64,role string,accountID
  var allowed bool
  if role=="owner" { _=a.db.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM business_accounts WHERE id=$1)",accountID).Scan(&allowed) } else { _=a.db.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM business_accounts a JOIN admin_licenses l ON l.id=a.assigned_admin_license_id WHERE a.id=$1 AND l.telegram_user_id=$2 AND l.status='active' AND l.expires_at>NOW())",accountID,uid).Scan(&allowed) }
  return allowed
+}
+
+func (a *App) chatAllowed(ctx context.Context,uid int64,role string,chatID int64) bool {
+ var allowed bool
+ err:=a.db.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM chats c JOIN business_accounts b ON b.id=c.account_id LEFT JOIN admin_licenses l ON l.id=b.assigned_admin_license_id WHERE c.id=$1 AND ($2='owner' OR (l.telegram_user_id=$3 AND l.status='active' AND l.expires_at>NOW() AND ((c.chat_type='private' AND l.allow_private_chats=TRUE) OR (c.chat_type IN ('group','supergroup','channel') AND l.allow_groups_channels=TRUE))))`,chatID,role,uid).Scan(&allowed)
+ return err==nil && allowed
 }
 
 func (a *App) customers(w http.ResponseWriter,r *http.Request) {
