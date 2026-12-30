@@ -49,7 +49,7 @@ type TGMessage struct {
 }
 type BusinessConnection struct { ID string `json:"id"`; User TGUser `json:"user"`; IsEnabled bool `json:"is_enabled"`; Rights struct { CanReply bool `json:"can_reply"`; CanReadMessages bool `json:"can_read_messages"` } `json:"rights"` }
 type DeletedBusinessMessages struct { BusinessConnectionID string `json:"business_connection_id"`; Chat TGChat `json:"chat"`; MessageIDs []int64 `json:"message_ids"` }
-type Update struct { BusinessConnection *BusinessConnection `json:"business_connection"`; BusinessMessage *TGMessage `json:"business_message"`; EditedBusinessMessage *TGMessage `json:"edited_business_message"`; DeletedBusinessMessages *DeletedBusinessMessages `json:"deleted_business_messages"`; Message *TGMessage `json:"message"` }
+type Update struct { BusinessConnection *BusinessConnection `json:"business_connection"`; BusinessMessage *TGMessage `json:"business_message"`; EditedBusinessMessage *TGMessage `json:"edited_business_message"`; DeletedBusinessMessages *DeletedBusinessMessages `json:"deleted_business_messages"`; Message *TGMessage `json:"message"`; EditedMessage *TGMessage `json:"edited_message"`; ChannelPost *TGMessage `json:"channel_post"`; EditedChannelPost *TGMessage `json:"edited_channel_post"` }
 
 func main() {
  ctx:=context.Background(); dsn:=os.Getenv("DATABASE_URL"); if dsn=="" { log.Fatal("DATABASE_URL is required") }
@@ -117,7 +117,7 @@ func registerTelegramWebhook(token, webhookURL, secret string) error {
  payload, err := json.Marshal(map[string]any{
   "url": webhookURL,
   "secret_token": secret,
-  "allowed_updates": []string{"message","callback_query","business_connection","business_message","edited_business_message","deleted_business_messages"},
+  "allowed_updates": []string{"message","edited_message","channel_post","edited_channel_post","callback_query","business_connection","business_message","edited_business_message","deleted_business_messages"},
  })
  if err != nil { return err }
  req, err := http.NewRequest(http.MethodPost,"https://api.telegram.org/bot"+token+"/setWebhook",strings.NewReader(string(payload)))
