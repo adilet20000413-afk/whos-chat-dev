@@ -14,3 +14,49 @@ $("copyLink").onclick=()=>{if(myLink)navigator.clipboard.writeText(myLink).then(
 $("refreshCustomers").onclick=()=>loadCustomers().catch(e=>alert(e.message));
 async function boot(){if(!initData){$("loading").replaceChildren(safe("div","empty","Откройте Mini App из Telegram."));return}try{me=await api("/api/me");$("roleBadge").textContent=me.role==="owner"?"OWNER":"ADMIN";if(me.role==="owner"){show("ownerView");await loadAdmins();await loadCustomers()}else{show("adminView");await loadAdminWorkspace()}}catch(e){$("loading").replaceChildren(safe("div","empty",e.message))}}
 boot();updateTotal();
+async function loadPrivateChats(prefix){
+ const select=$(prefix+"AccountSelect"),list=$(prefix+"PrivateChats");
+ if(!select||!list)return;
+ list.replaceChildren(safe("div","empty","Загрузка личных чатов…"));
+ try{
+  const accounts=await api("/api/accounts");
+  select.replaceChildren();
+  select.append(new Option("Выберите аккаунт",""));
+  accounts.filter(a=>a.enabled&&a.sharing&&a.can_read_messages).forEach(a=>{
+   const label=[a.first_name,a.username?"@"+a.username:""].filter(Boolean).join(" · ")||("Аккаунт "+a.id);
+   select.append(new Option(label,String(a.id)));
+  });
+  if(!select.value){list.replaceChildren(safe("div","empty",accounts.length?"Выберите аккаунт.":"Нет доступных подключённых аккаунтов."));return}
+ }catch(err){list.replaceChildren(safe("div","empty",err.message));return}
+}
+async function renderPrivateChats(prefix){
+ const select=$(prefix+"AccountSelect"),list=$(prefix+"PrivateChats");
+ if(!select||!list||!select.value){if(list)list.replaceChildren(safe("div","empty","Выберите аккаунт."));return}
+ list.replaceChildren(safe("div","empty","Загружаем чаты…"));
+ try{
+  const rows=await api("/api/chats?account_id="+encodeURIComponent(select.value));
+  const privateChats=rows.filter(c=>c.type==="private");
+  list.replaceChildren();
+  if(!privateChats.length){list.append(safe("div","empty","Личных чатов пока нет."));return}
+  privateChats.forEach(c=>{
+   const card=safe("article","adminCard");
+   card.append(safe("strong","",c.title||c.username||("Telegram ID: "+c.telegram_chat_id)));
+   if(c.username)card.append(safe("small","muted","@"+c.username));
+   if(c.last_message_text)card.append(safe("p","muted",c.last_message_text));
+   if(c.last_at)card.append(safe("small","muted",new Date(c.last_at).toLocaleString("ru-RU")));
+   list.append(card);
+  });
+ }catch(err){list.replaceChildren(safe("div","empty",err.message))}
+}
+function bindPrivateChatPanel(prefix,refreshId){
+ const select=$(prefix+"AccountSelect"),refresh=$(refreshId);
+ if(select)select.addEventListener("change",()=>renderPrivateChats(prefix));
+ if(refresh)refresh.addEventListener("click",()=>renderPrivateChats(prefix));
+ loadPrivateChats(prefix);
+}
+const originalBoot=boot;
+boot=async function(){
+ await originalBoot();
+ if(me?.role==="owner")bindPrivateChatPanel("owner","refreshOwnerPrivateChats");
+ if(me?.role==="admin")bindPrivateChatPanel("admin","refreshAdminPrivateChats");
+};
