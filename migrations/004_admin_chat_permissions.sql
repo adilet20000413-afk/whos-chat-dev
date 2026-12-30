@@ -1,0 +1,3 @@
+ALTER TABLE admin_licenses
+    ADD COLUMN IF NOT EXISTS allow_private_chats BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS allow_groups_channels BOOLEAN NOT NULL DEFAULT TRUE;
