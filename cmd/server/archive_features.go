@@ -1,0 +1,18 @@
+package main
+import ("encoding/csv";"fmt";"net/http";"strconv";"time")
+func (a *App) history(w http.ResponseWriter,r *http.Request){
+ uid,role,ok:=a.authUser(w,r);if !ok{return};cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64);if err!=nil{http.Error(w,"invalid chat_id",400);return}
+ var aid int64;if err=a.db.QueryRow(r.Context(),"SELECT account_id FROM chats WHERE id=$1",cid).Scan(&aid);err!=nil||!a.accountAllowed(r.Context(),uid,role,aid)||!a.chatAllowed(r.Context(),uid,role,cid){http.Error(w,"forbidden",403);return}
+ rows,err:=a.db.Query(r.Context(),"SELECT h.id,h.message_id,h.event_type,h.old_text,h.new_text,h.changed_at FROM message_history h JOIN messages m ON m.id=h.message_id WHERE m.chat_id=$1 ORDER BY h.changed_at DESC LIMIT 1000",cid);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close()
+ out:=[]map[string]any{};for rows.Next(){var id,mid int64;var typ,oldText,newText string;var at time.Time;if rows.Scan(&id,&mid,&typ,&oldText,&newText,&at)==nil{out=append(out,map[string]any{"id":id,"message_id":mid,"type":typ,"old_text":oldText,"new_text":newText,"changed_at":at})}};writeJSON(w,200,out)
+}
+func (a *App) archive(w http.ResponseWriter,r *http.Request){
+ uid,role,ok:=a.authUser(w,r);if !ok{return};aid,err:=strconv.ParseInt(r.URL.Query().Get("account_id"),10,64);if err!=nil{http.Error(w,"invalid account_id",400);return};if !a.accountAllowed(r.Context(),uid,role,aid){http.Error(w,"forbidden",403);return}
+ if r.Method==http.MethodGet{var sharing,enabled bool;err=a.db.QueryRow(r.Context(),"SELECT sharing_enabled,is_enabled FROM business_accounts WHERE id=$1",aid).Scan(&sharing,&enabled);if err!=nil{http.Error(w,"not found",404);return};var chats,messages int;_=a.db.QueryRow(r.Context(),"SELECT COUNT(*) FROM chats WHERE account_id=$1",aid).Scan(&chats);_=a.db.QueryRow(r.Context(),"SELECT COUNT(*) FROM messages WHERE account_id=$1",aid).Scan(&messages);writeJSON(w,200,map[string]any{"account_id":aid,"sharing":sharing,"enabled":enabled,"chats":chats,"messages":messages});return}
+ if r.Method!=http.MethodDelete{http.Error(w,"method not allowed",405);return};if role!="owner"{http.Error(w,"owner only",403);return};tag,err:=a.db.Exec(r.Context(),"DELETE FROM messages WHERE account_id=$1",aid);if err!=nil{http.Error(w,"database error",500);return};writeJSON(w,200,map[string]any{"deleted_messages":tag.RowsAffected()})
+}
+func (a *App) exportChat(w http.ResponseWriter,r *http.Request){
+ uid,role,ok:=a.authUser(w,r);if !ok{return};cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64);if err!=nil{http.Error(w,"invalid chat_id",400);return};var aid int64;if err=a.db.QueryRow(r.Context(),"SELECT account_id FROM chats WHERE id=$1",cid).Scan(&aid);err!=nil||!a.accountAllowed(r.Context(),uid,role,aid)||!a.chatAllowed(r.Context(),uid,role,cid){http.Error(w,"forbidden",403);return}
+ rows,err:=a.db.Query(r.Context(),"SELECT sent_at,sender_name,direction,text,media_kind,telegram_message_id FROM messages WHERE chat_id=$1 ORDER BY sent_at ASC",cid);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();w.Header().Set("Content-Type","text/csv; charset=utf-8");w.Header().Set("Content-Disposition",fmt.Sprintf("attachment; filename=whos-chat-%d.csv",cid));cw:=csv.NewWriter(w);_=cw.Write([]string{"Дата","Отправитель","Направление","Текст","Тип медиа","Telegram message ID"})
+ for rows.Next(){var at time.Time;var sender,dir,body,kind string;var mid int64;if rows.Scan(&at,&sender,&dir,&body,&kind,&mid)==nil{_=cw.Write([]string{at.Format(time.RFC3339),sender,dir,body,kind,strconv.FormatInt(mid,10)})}};cw.Flush()
+}
