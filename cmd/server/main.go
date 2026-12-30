@@ -52,6 +52,7 @@ func main() {
  if _,err=db.Exec(ctx,string(migration)); err!=nil { log.Fatalf("apply migration: %v",err) }
  ttlMigration,err:=os.ReadFile(filepath.Join("migrations","002_ttl_media.sql")); if err!=nil { log.Fatalf("read TTL migration: %v",err) }; if _,err=db.Exec(ctx,string(ttlMigration)); err!=nil { log.Fatalf("apply TTL migration: %v",err) }
  adminMigration,err:=os.ReadFile(filepath.Join("migrations","003_admin_licenses.sql")); if err!=nil { log.Fatalf("read admin migration: %v",err) }; if _,err=db.Exec(ctx,string(adminMigration)); err!=nil { log.Fatalf("apply admin migration: %v",err) }
+ permissionsMigration,err:=os.ReadFile(filepath.Join("migrations","004_admin_chat_permissions.sql")); if err!=nil { log.Fatalf("read permissions migration: %v",err) }; if _,err=db.Exec(ctx,string(permissionsMigration)); err!=nil { log.Fatalf("apply permissions migration: %v",err) }
  a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID}
  mux:=http.NewServeMux()
  mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){writeJSON(w,200,map[string]any{"ok":true,"service":"whos-chat"})})
