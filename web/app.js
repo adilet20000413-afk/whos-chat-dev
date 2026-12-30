@@ -13,7 +13,7 @@ async function loadAdminWorkspace(){const data=await api("/api/me");$("myCustome
 $("copyLink").onclick=()=>{if(myLink)navigator.clipboard.writeText(myLink).then(()=>alert("Ссылка скопирована"))};
 $("refreshCustomers").onclick=()=>loadCustomers().catch(e=>alert(e.message));
 async function boot(){if(!initData){$("loading").replaceChildren(safe("div","empty","Откройте Mini App из Telegram."));return}try{me=await api("/api/me");$("roleBadge").textContent=me.role==="owner"?"OWNER":"ADMIN";if(me.role==="owner"){show("ownerView");await loadAdmins();await loadCustomers()}else{show("adminView");await loadAdminWorkspace()}}catch(e){$("loading").replaceChildren(safe("div","empty",e.message))}}
-boot();updateTotal();
+updateTotal();
 async function loadPrivateChats(prefix){
  const select=$(prefix+"AccountSelect"),list=$(prefix+"PrivateChats");
  if(!select||!list)return;
