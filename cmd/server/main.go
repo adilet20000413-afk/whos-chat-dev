@@ -380,7 +380,7 @@ func (a *App) revisions(w http.ResponseWriter,r *http.Request) {
  cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64)
  if err!=nil { http.Error(w,"invalid chat_id",400); return }
  rows,err:=a.db.Query(r.Context(),`
- SELECT v.id,v.telegram_message_id,v.sender_name,v.direction,v.text,v.media_kind,v.media_file_id,v.captured_at
+ SELECT v.id,v.telegram_message_id,v.sender_name,v.direction,v.text,v.media_kind,v.media_file_id,v.captured_at,v.event_type
  FROM message_revisions v JOIN chats c ON c.id=v.chat_id JOIN business_accounts a ON a.id=c.account_id
  WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE
  AND (a.owner_user_id=$2 OR a.customer_user_id=$2 OR EXISTS(
@@ -395,8 +395,8 @@ func (a *App) revisions(w http.ResponseWriter,r *http.Request) {
  if err!=nil { http.Error(w,"database error",500); return }
  defer rows.Close()
  out:=[]map[string]any{}
- for rows.Next() { var id,mid int64; var sender,dir,body,kind,fileID string; var at time.Time
-  if rows.Scan(&id,&mid,&sender,&dir,&body,&kind,&fileID,&at)==nil { out=append(out,map[string]any{"id":id,"telegram_message_id":mid,"sender":sender,"direction":dir,"text":body,"media_kind":kind,"media_file_id":fileID,"captured_at":at}) }
+ for rows.Next() { var id,mid int64; var sender,dir,body,kind,fileID,eventType string; var at time.Time
+  if rows.Scan(&id,&mid,&sender,&dir,&body,&kind,&fileID,&at,&eventType)==nil { out=append(out,map[string]any{"id":id,"telegram_message_id":mid,"sender":sender,"direction":dir,"text":body,"media_kind":kind,"media_file_id":fileID,"captured_at":at,"event_type":eventType}) }
  }
  writeJSON(w,200,out)
 }
