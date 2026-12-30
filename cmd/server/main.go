@@ -2,11 +2,8 @@ package main
 
 import (
  "context"
- "crypto/hmac"
- "crypto/sha256"
  "crypto/subtle"
  "database/sql"
- "encoding/hex"
  "encoding/json"
  "errors"
  "fmt"
@@ -16,7 +13,6 @@ import (
  "net/http"
  "net/url"
  "os"
- "sort"
  "strconv"
  "strings"
  "time"
@@ -55,10 +51,14 @@ func main() {
  migration,err:=os.ReadFile(filepath.Join("migrations","001_init.sql")); if err!=nil { log.Fatalf("read migration: %v",err) }
  if _,err=db.Exec(ctx,string(migration)); err!=nil { log.Fatalf("apply migration: %v",err) }
  ttlMigration,err:=os.ReadFile(filepath.Join("migrations","002_ttl_media.sql")); if err!=nil { log.Fatalf("read TTL migration: %v",err) }; if _,err=db.Exec(ctx,string(ttlMigration)); err!=nil { log.Fatalf("apply TTL migration: %v",err) }
+ adminMigration,err:=os.ReadFile(filepath.Join("migrations","003_admin_licenses.sql")); if err!=nil { log.Fatalf("read admin migration: %v",err) }; if _,err=db.Exec(ctx,string(adminMigration)); err!=nil { log.Fatalf("apply admin migration: %v",err) }
  a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID}
  mux:=http.NewServeMux()
  mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){writeJSON(w,200,map[string]any{"ok":true,"service":"whos-chat"})})
  mux.HandleFunc("/telegram/webhook",a.webhook)
+ mux.HandleFunc("/api/me",a.me)
+ mux.HandleFunc("/api/admins",a.admins)
+ mux.HandleFunc("/api/customers",a.customers)
  mux.HandleFunc("/api/accounts",a.accounts)
  mux.HandleFunc("/api/chats",a.chats)
  mux.HandleFunc("/api/messages",a.messages)
@@ -91,8 +91,8 @@ func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
  if err=tx.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM business_accounts WHERE connection_id=$1)`,c.ID).Scan(&exists); err!=nil{return err}
  if !exists {
   var count int
-  if err=tx.QueryRow(ctx,`SELECT COUNT(*) FROM business_accounts WHERE is_enabled=TRUE`).Scan(&count); err!=nil{return err}
-  if count>=3 { return errors.New("WHO'S CHAT supports at most three linked Business accounts") }
+  if err=tx.QueryRow(ctx,`SELECT COUNT(*) FROM business_accounts WHERE owner_user_id=$1 AND is_enabled=TRUE`,c.User.ID).Scan(&count); err!=nil{return err}
+  if count>=3 { return errors.New("a customer may link at most three Business accounts") }
  }
  _,err=tx.Exec(ctx,`INSERT INTO business_accounts(connection_id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,can_reply,sharing_enabled)
  VALUES($1,$2,$3,$4,$5,$6,$7,FALSE)
@@ -105,13 +105,14 @@ func (a *App) handleOwnerCommand(ctx context.Context,m TGMessage){
  cmd:=strings.Fields(m.Text);if len(cmd)==0{return}
  switch strings.ToLower(strings.Split(cmd[0],"@")[0]){
  case "/share":
-  tag,_:=a.db.Exec(ctx,`UPDATE business_accounts SET sharing_enabled=TRUE,updated_at=NOW() WHERE owner_user_id=$1 AND is_enabled=TRUE AND can_read_messages=TRUE`,m.From.ID)
+  tag,_:=a.db.Exec(ctx,`UPDATE business_accounts SET sharing_enabled=TRUE,updated_at=NOW(),assigned_admin_license_id=COALESCE(assigned_admin_license_id,(SELECT admin_license_id FROM customer_assignments WHERE customer_user_id=$1)) WHERE owner_user_id=$1 AND is_enabled=TRUE AND can_read_messages=TRUE`,m.From.ID)
   if tag.RowsAffected()>0 {a.sendTelegram(m.Chat.ID,"Макулдук кабыл алынды: сизге таандык туташкан жана билдирүүлөрдү окууга уруксаты бар Business аккаунттардын чаттары гана архивделет. Токтотуу үчүн /stop_share жазыңыз.")} else {a.sendTelegram(m.Chat.ID,"Адегенде Telegram Business'те ботту туташтырып, билдирүүлөрдү окууга уруксат бериңиз.")}
  case "/stop_share":
   _,_ = a.db.Exec(ctx,`UPDATE business_accounts SET sharing_enabled=FALSE,updated_at=NOW() WHERE owner_user_id=$1`,m.From.ID)
   a.sendTelegram(m.Chat.ID,"Бөлүшүү токтотулду. Жаңы билдирүүлөр мындан ары сакталбайт.")
  case "/start":
-  a.sendTelegram(m.Chat.ID,"WHO'S CHAT\nАккаунтуңузду Telegram Business жөндөөлөрүнөн өзүңүз туташтырыңыз. Учурда туташкан аккаунттарыңыздын уруксат берилген чаттарын архивдөөгө макул болсоңуз /share, токтотуу үчүн /stop_share жазыңыз.")
+  if len(cmd)>1 && strings.HasPrefix(cmd[1],"admin_") { a.inviteStart(ctx,m.Chat.ID,m.From.ID,strings.TrimPrefix(cmd[1],"admin_")); return }
+  a.sendTelegram(m.Chat.ID,"WHO'S CHAT\nПодключите бота в настройках Telegram Business. Для разрешения архивирования отправьте /share. Для остановки отправьте /stop_share.")
  }
 }
 func (a *App) sendTelegram(chatID int64,text string){b,_:=json.Marshal(map[string]any{"chat_id":chatID,"text":text});req,err:=http.NewRequest("POST","https://api.telegram.org/bot"+a.token+"/sendMessage",strings.NewReader(string(b)));if err!=nil{return};req.Header.Set("Content-Type","application/json");c:=&http.Client{Timeout:8*time.Second};resp,err:=c.Do(req);if err==nil{resp.Body.Close()}}
@@ -162,28 +163,15 @@ func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
  var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE`,d.BusinessConnectionID).Scan(&accountID);if err!=nil{return err}
  _,err=a.db.Exec(ctx,`UPDATE messages m SET text=CASE WHEN text='' THEN '[удалено]' ELSE text||' [удалено]' END,edited_at=NOW() FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);return err
 }
-func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
- if a.adminID==""||a.adminID=="0"||a.token==""{http.Error(w,"admin authentication is not configured",503);return false}
- initData:=r.Header.Get("X-Telegram-Init-Data");if initData==""{http.Error(w,"Telegram Mini App authentication required",401);return false}
- vals,err:=url.ParseQuery(initData);if err!=nil{http.Error(w,"invalid init data",401);return false}
- hash:=vals.Get("hash");if hash==""{http.Error(w,"missing hash",401);return false};vals.Del("hash")
- keys:=make([]string,0,len(vals));for k:=range vals{keys=append(keys,k)};sort.Strings(keys)
- parts:=make([]string,0,len(keys));for _,k:=range keys{parts=append(parts,k+"="+vals.Get(k))}
- secret:=hmac.New(sha256.New,[]byte("WebAppData"));secret.Write([]byte(a.token))
- mac:=hmac.New(sha256.New,secret.Sum(nil));mac.Write([]byte(strings.Join(parts,"\n")))
- got,err:=hex.DecodeString(hash);if err!=nil||!hmac.Equal(got,mac.Sum(nil)){http.Error(w,"invalid Telegram signature",401);return false}
- authDate,_:=strconv.ParseInt(vals.Get("auth_date"),10,64);if authDate==0||time.Since(time.Unix(authDate,0))>24*time.Hour||time.Unix(authDate,0).After(time.Now().Add(60*time.Second)){http.Error(w,"expired init data",401);return false}
- var user struct{ID int64 `json:"id"`};if json.Unmarshal([]byte(vals.Get("user")),&user)!=nil||strconv.FormatInt(user.ID,10)!=a.adminID{http.Error(w,"admin only",403);return false}
- return true
-}
-func (a *App) accounts(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};rows,err:=a.db.Query(r.Context(),`SELECT id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,sharing_enabled FROM business_accounts ORDER BY connected_at DESC LIMIT 3`);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,owner int64;var username,first string;var enabled,canRead,sharing bool;if rows.Scan(&id,&owner,&username,&first,&enabled,&canRead,&sharing)==nil{out=append(out,map[string]any{"id":id,"owner_id":owner,"username":username,"first_name":first,"enabled":enabled,"can_read_messages":canRead,"sharing":sharing})}};writeJSON(w,200,out)}
-func (a *App) chats(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};aid,err:=strconv.ParseInt(r.URL.Query().Get("account_id"),10,64);if err!=nil{http.Error(w,"invalid account_id",400);return};rows,err:=a.db.Query(r.Context(),`SELECT c.id,c.telegram_chat_id,c.chat_type,c.title,c.username,c.last_message_text,c.last_message_at FROM chats c JOIN business_accounts a ON a.id=c.account_id WHERE c.account_id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE ORDER BY c.last_message_at DESC NULLS LAST LIMIT 300`,aid);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,tid int64;var typ,title,user,last string;var at sql.NullTime;if rows.Scan(&id,&tid,&typ,&title,&user,&last,&at)==nil{var ts any;if at.Valid{ts=at.Time};out=append(out,map[string]any{"id":id,"telegram_chat_id":tid,"type":typ,"title":title,"username":user,"last_message_text":last,"last_at":ts})}};writeJSON(w,200,out)}
-func (a *App) messages(w http.ResponseWriter,r *http.Request){if !a.authorize(w,r){return};cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64);if err!=nil{http.Error(w,"invalid chat_id",400);return};rows,err:=a.db.Query(r.Context(),`SELECT m.id,m.telegram_message_id,m.sender_name,m.direction,m.text,m.media_kind,m.sent_at,COALESCE(t.ttl_seconds,0),COALESCE(t.media_bytes IS NOT NULL,FALSE) FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id LEFT JOIN ttl_media_events t ON t.account_id=m.account_id AND t.chat_id=c.telegram_chat_id AND t.telegram_message_id=m.telegram_message_id WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE ORDER BY m.sent_at ASC LIMIT 1000`,cid);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,mid int64;var sender,dir,body,media string;var at time.Time;var ttl int;var archived bool;if rows.Scan(&id,&mid,&sender,&dir,&body,&media,&at,&ttl,&archived)==nil{out=append(out,map[string]any{"id":id,"telegram_message_id":mid,"sender":sender,"direction":dir,"text":body,"media_kind":media,"sent_at":at,"ttl_seconds":ttl,"ttl_archived":archived})}};writeJSON(w,200,out)}
+func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{ _,_,ok:=a.authUser(w,r);return ok }
+func (a *App) accounts(w http.ResponseWriter,r *http.Request){uid,role,ok:=a.authUser(w,r);if !ok{return};var rows pgx.Rows;var err error;if role=="owner"{rows,err=a.db.Query(r.Context(),`SELECT id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,sharing_enabled FROM business_accounts ORDER BY connected_at DESC`)}else{rows,err=a.db.Query(r.Context(),`SELECT a.id,a.owner_user_id,a.owner_username,a.owner_first_name,a.is_enabled,a.can_read_messages,a.sharing_enabled FROM business_accounts a JOIN admin_licenses l ON l.id=a.assigned_admin_license_id WHERE l.telegram_user_id=$1 AND l.status='active' AND l.expires_at>NOW() ORDER BY a.connected_at DESC`,uid)};if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,owner int64;var username,first string;var enabled,canRead,sharing bool;if rows.Scan(&id,&owner,&username,&first,&enabled,&canRead,&sharing)==nil{out=append(out,map[string]any{"id":id,"owner_id":owner,"username":username,"first_name":first,"enabled":enabled,"can_read_messages":canRead,"sharing":sharing})}};writeJSON(w,200,out)}
+func (a *App) chats(w http.ResponseWriter,r *http.Request){uid,role,ok:=a.authUser(w,r);if !ok{return};aid,err:=strconv.ParseInt(r.URL.Query().Get("account_id"),10,64);if err!=nil{http.Error(w,"invalid account_id",400);return};if !a.accountAllowed(r.Context(),uid,role,aid){http.Error(w,"forbidden",403);return};rows,err:=a.db.Query(r.Context(),`SELECT c.id,c.telegram_chat_id,c.chat_type,c.title,c.username,c.last_message_text,c.last_message_at FROM chats c JOIN business_accounts a ON a.id=c.account_id WHERE c.account_id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE ORDER BY c.last_message_at DESC NULLS LAST LIMIT 300`,aid);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,tid int64;var typ,title,user,last string;var at sql.NullTime;if rows.Scan(&id,&tid,&typ,&title,&user,&last,&at)==nil{var ts any;if at.Valid{ts=at.Time};out=append(out,map[string]any{"id":id,"telegram_chat_id":tid,"type":typ,"title":title,"username":user,"last_message_text":last,"last_at":ts})}};writeJSON(w,200,out)}
+func (a *App) messages(w http.ResponseWriter,r *http.Request){uid,role,ok:=a.authUser(w,r);if !ok{return};cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64);if err!=nil{http.Error(w,"invalid chat_id",400);return};var accountID int64;if e:=a.db.QueryRow(r.Context(),`SELECT account_id FROM chats WHERE id=$1`,cid).Scan(&accountID);e!=nil||!a.accountAllowed(r.Context(),uid,role,accountID){http.Error(w,"forbidden",403);return};rows,err:=a.db.Query(r.Context(),`SELECT m.id,m.telegram_message_id,m.sender_name,m.direction,m.text,m.media_kind,m.sent_at,COALESCE(t.ttl_seconds,0),COALESCE(t.media_bytes IS NOT NULL,FALSE) FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id LEFT JOIN ttl_media_events t ON t.account_id=m.account_id AND t.chat_id=c.telegram_chat_id AND t.telegram_message_id=m.telegram_message_id WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE ORDER BY m.sent_at ASC LIMIT 1000`,cid);if err!=nil{http.Error(w,"database error",500);return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var id,mid int64;var sender,dir,body,media string;var at time.Time;var ttl int;var archived bool;if rows.Scan(&id,&mid,&sender,&dir,&body,&media,&at,&ttl,&archived)==nil{out=append(out,map[string]any{"id":id,"telegram_message_id":mid,"sender":sender,"direction":dir,"text":body,"media_kind":media,"sent_at":at,"ttl_seconds":ttl,"ttl_archived":archived})}};writeJSON(w,200,out)}
 func (a *App) media(w http.ResponseWriter,r *http.Request){
  if r.Method!=http.MethodGet {http.Error(w,"method not allowed",405);return}
- if !a.authorize(w,r){return}
+ uid,role,ok:=a.authUser(w,r);if !ok{return}
  if a.token==""{http.Error(w,"bot token missing",503);return}
- mid,err:=strconv.ParseInt(r.URL.Query().Get("message_id"),10,64);if err!=nil{http.Error(w,"invalid message_id",400);return}
+ mid,err:=strconv.ParseInt(r.URL.Query().Get("message_id"),10,64);if err!=nil{http.Error(w,"invalid message_id",400);return};var accountID int64;if e:=a.db.QueryRow(r.Context(),`SELECT account_id FROM messages WHERE id=$1`,mid).Scan(&accountID);e!=nil||!a.accountAllowed(r.Context(),uid,role,accountID){http.Error(w,"forbidden",403);return}
  // Prefer the archived TTL bytes. They remain available after Telegram's
  // original self-destruct timer expires. Fall back to the regular Bot API file.
  var archived []byte
