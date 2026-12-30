@@ -5,6 +5,34 @@ function money(n){return new Intl.NumberFormat("ru-RU").format(n)+" сом"}
 function updateTotal(){const n=Number($("count").value),p=Math.max(0,Number($("price").value)||0);$("countValue").textContent=n;$("totalPrice").textContent=money(n*p)}
 $("count").addEventListener("input",updateTotal);$("price").addEventListener("input",updateTotal);
 function safe(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e}
+async function openChat(chatId,title,accountId){
+ const modal=$("chatModal"),list=$("chatMessages");
+ $("chatModalTitle").textContent=title||"Чат";
+ $("chatModalMeta").textContent="Загрузка переписки…";
+ list.replaceChildren(safe("div","empty","Загружаем сообщения…"));
+ modal.classList.remove("hidden");
+ try{
+  const rows=await api("/api/messages?chat_id="+encodeURIComponent(chatId));
+  $("chatModalMeta").textContent=rows.length+" сообщений";
+  list.replaceChildren();
+  if(!rows.length){list.append(safe("div","empty","В этом чате пока нет сохранённых сообщений."));return}
+  rows.forEach(m=>{
+   const item=safe("article","messageBubble "+(m.direction==="outgoing"?"outgoing":"incoming"));
+   if(m.sender)item.append(safe("strong","messageSender",m.sender));
+   if(m.text)item.append(safe("p","messageText",m.text));
+   if(m.media_kind)item.append(safe("small","muted","Медиа: "+m.media_kind));
+   item.append(safe("time","messageTime",new Date(m.sent_at).toLocaleString("ru-RU")));
+   list.append(item);
+  });
+  list.scrollTop=list.scrollHeight;
+ }catch(err){
+  $("chatModalMeta").textContent="Не удалось загрузить переписку";
+  list.replaceChildren(safe("div","empty",err.message));
+ }
+}
+$("closeChat").addEventListener("click",()=>$("chatModal").classList.add("hidden"));
+$("chatModal").addEventListener("click",e=>{if(e.target===$("chatModal"))$("chatModal").classList.add("hidden")});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")$("chatModal").classList.add("hidden")});
 async function loadAdmins(){const rows=await api("/api/admins");admins=rows;$("adminList").replaceChildren();$("totalAdmins").textContent=rows.length;$("activeAdmins").textContent=rows.filter(x=>x.status==="active").length;$("totalCustomers").textContent=rows.reduce((s,x)=>s+(x.customers||0),0);if(!rows.length){$("adminList").append(safe("div","empty","Администраторов пока нет."));return}rows.forEach(a=>{const card=safe("article","adminCard");const top=safe("div","adminTop");top.append(safe("strong","","Администратор #"+a.id),safe("span","status "+a.status,a.status==="active"?"Активен":a.status==="pending"?"Ожидает активации":a.status));card.append(top,safe("p","muted",a.months+" мес. · "+money(a.price_som)+" · Клиентов: "+a.customers));if(a.expires_at)card.append(safe("small","muted","До: "+new Date(a.expires_at).toLocaleDateString("ru-RU")));if(a.link){const line=safe("div","linkBox",a.link);card.append(line);const copy=safe("button","secondary","Копировать ссылку");copy.type="button";copy.onclick=()=>navigator.clipboard.writeText(a.link);card.append(copy)}else if(a.invite_code){card.append(safe("small","muted","Код приглашения: "+a.invite_code+" (ссылка появится после настройки BOT_USERNAME)"))}$("adminList").append(card)})}
 $("addForm").addEventListener("submit",async e=>{e.preventDefault();const btn=e.submitter;btn.disabled=true;btn.textContent="Создаём…";try{const count=Number($("count").value),months=Number(document.querySelector('input[name="months"]:checked').value),price=Math.max(0,Number($("price").value)||0);const created=await api("/api/admins",{method:"POST",body:JSON.stringify({count,months,price_som:price,allow_private_chats:$("allowPrivateChats").checked,allow_groups_channels:$("allowGroupsChannels").checked})});await loadAdmins();alert("Создано лицензий: "+created.length)}catch(err){alert(err.message)}finally{btn.disabled=false;btn.textContent="Создать лицензии"}});
 $("refreshAdmins").onclick=()=>loadAdmins().catch(e=>alert(e.message));
@@ -54,71 +82,16 @@ function bindPrivateChatPanel(prefix,refreshId){
  if(refresh)refresh.addEventListener("click",()=>renderPrivateChats(prefix));
  loadPrivateChats(prefix);
 }
-const originalBoot=boot;
-boot=async function(){
- await originalBoot();
- if(me?.role==="owner")bindPrivateChatPanel("owner","refreshOwnerPrivateChats");
- if(me?.role==="admin")bindPrivateChatPanel("admin","refreshAdminPrivateChats");
-};
-
-
-async function renderGroupAndChannelChats(prefix){
- const select=$(prefix+"GroupAccountSelect"),groups=$(prefix+"Groups"),channels=$(prefix+"Channels");
- if(!select||!groups||!channels)return;
- if(!select.value){
-  groups.replaceChildren(safe("div","empty","Выберите аккаунт."));
-  channels.replaceChildren(safe("div","empty","Выберите аккаунт."));
-  return;
+async function initializeArchivePanels(){
+ if(me?.role==="owner"){
+  bindPrivateChatPanel("owner","refreshOwnerPrivateChats");
+  bindGroupAndChannelPanel("owner","refreshOwnerGroupChats");
  }
- groups.replaceChildren(safe("div","empty","Загружаем группы…"));
- channels.replaceChildren(safe("div","empty","Загружаем каналы…"));
- try{
-  const rows=await api("/api/chats?account_id="+encodeURIComponent(select.value));
-  const groupRows=rows.filter(c=>c.type==="group"||c.type==="supergroup");
-  const channelRows=rows.filter(c=>c.type==="channel");
-  const fill=(target,items,emptyText)=>{
-   target.replaceChildren();
-   if(!items.length){target.append(safe("div","empty",emptyText));return}
-   items.forEach(c=>{
-    const card=safe("article","adminCard");
-    card.append(safe("strong","",c.title||c.username||("Telegram ID: "+c.telegram_chat_id)));
-    if(c.username)card.append(safe("small","muted","@"+c.username));
-    if(c.last_message_text)card.append(safe("p","muted",c.last_message_text));
-    if(c.last_at)card.append(safe("small","muted",new Date(c.last_at).toLocaleString("ru-RU")));
-    target.append(card);
-   });
-  };
-  fill(groups,groupRows,"Групп пока нет.");
-  fill(channels,channelRows,"Каналов пока нет.");
- }catch(err){
-  groups.replaceChildren(safe("div","empty",err.message));
-  channels.replaceChildren(safe("div","empty",err.message));
+ if(me?.role==="admin"){
+  bindPrivateChatPanel("admin","refreshAdminPrivateChats");
+  bindGroupAndChannelPanel("admin","refreshAdminGroupChats");
  }
 }
-function bindGroupAndChannelPanel(prefix,refreshId){
- const select=$(prefix+"GroupAccountSelect"),refresh=$(refreshId);
- if(select){
-  select.addEventListener("change",()=>renderGroupAndChannelChats(prefix));
-  (async()=>{
-   try{
-    const accounts=await api("/api/accounts");
-    select.replaceChildren(new Option("Выберите аккаунт",""));
-    accounts.filter(a=>a.enabled&&a.sharing&&a.can_read_messages).forEach(a=>{
-     const label=[a.first_name,a.username?"@"+a.username:""].filter(Boolean).join(" · ")||("Аккаунт "+a.id);
-     select.append(new Option(label,String(a.id)));
-    });
-   }catch(err){
-    $(prefix+"Groups").replaceChildren(safe("div","empty",err.message));
-    $(prefix+"Channels").replaceChildren(safe("div","empty",err.message));
-   }
-  })();
- }
- if(refresh)refresh.addEventListener("click",()=>renderGroupAndChannelChats(prefix));
-}
-const previousBootWithPrivateChats=boot;
-boot=async function(){
- await previousBootWithPrivateChats();
- if(me?.role==="owner")bindGroupAndChannelPanel("owner","refreshOwnerGroupChats");
- if(me?.role==="admin")bindGroupAndChannelPanel("admin","refreshAdminGroupChats");
-};
+const baseBoot=boot;
+boot=async function(){await baseBoot();await initializeArchivePanels()};
 boot();
