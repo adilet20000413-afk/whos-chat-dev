@@ -2,11 +2,8 @@ package main
 
 import (
  "context"
- "crypto/hmac"
- "crypto/sha256"
  "crypto/subtle"
  "database/sql"
- "encoding/hex"
  "encoding/json"
  "errors"
  "fmt"
@@ -16,7 +13,6 @@ import (
  "net/http"
  "net/url"
  "os"
- "sort"
  "strconv"
  "strings"
  "time"
