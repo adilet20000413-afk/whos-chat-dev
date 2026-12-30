@@ -5,6 +5,31 @@ function money(n){return new Intl.NumberFormat("ru-RU").format(n)+" сом"}
 function updateTotal(){const n=Number($("count").value),p=Math.max(0,Number($("price").value)||0);$("countValue").textContent=n;$("totalPrice").textContent=money(n*p)}
 $("count").addEventListener("input",updateTotal);$("price").addEventListener("input",updateTotal);
 function safe(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e}
+async function openChat(chatId,title){
+ const modal=$("chatModal"),list=$("chatMessages");
+ $("chatModalTitle").textContent=title||"Чат";
+ $("chatModalMeta").textContent="Загрузка переписки…";
+ list.replaceChildren(safe("div","empty","Загружаем сообщения…"));
+ modal.classList.remove("hidden");
+ try{
+  const rows=await api("/api/messages?chat_id="+encodeURIComponent(chatId));
+  $("chatModalMeta").textContent=rows.length+" сообщений";
+  list.replaceChildren();
+  if(!rows.length){list.append(safe("div","empty","В этом чате пока нет сохранённых сообщений."));return}
+  rows.forEach(m=>{
+   const item=safe("article","messageBubble "+(m.direction==="outgoing"?"outgoing":"incoming"));
+   if(m.sender)item.append(safe("strong","messageSender",m.sender));
+   if(m.text)item.append(safe("p","messageText",m.text));
+   if(m.media_kind)item.append(safe("small","muted","Медиа: "+m.media_kind));
+   item.append(safe("time","messageTime",new Date(m.sent_at).toLocaleString("ru-RU")));
+   list.append(item);
+  });
+  list.scrollTop=list.scrollHeight;
+ }catch(err){$("chatModalMeta").textContent="Не удалось загрузить переписку";list.replaceChildren(safe("div","empty",err.message))}
+}
+$("closeChat").addEventListener("click",()=>$("chatModal").classList.add("hidden"));
+$("chatModal").addEventListener("click",e=>{if(e.target===$("chatModal"))$("chatModal").classList.add("hidden")});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")$("chatModal").classList.add("hidden")});
 async function openChat(chatId,title,accountId){
  const modal=$("chatModal"),list=$("chatMessages");
  $("chatModalTitle").textContent=title||"Чат";
@@ -67,8 +92,8 @@ async function renderPrivateChats(prefix){
   list.replaceChildren();
   if(!privateChats.length){list.append(safe("div","empty","Личных чатов пока нет."));return}
   privateChats.forEach(c=>{
-   const card=safe("article","adminCard");
-   card.append(safe("strong","",c.title||c.username||("Telegram ID: "+c.telegram_chat_id)));
+   const card=safe("button","adminCard chatCard",c.title||c.username||("Telegram ID: "+c.telegram_chat_id));
+   card.type="button";card.addEventListener("click",()=>openChat(c.id,c.title||c.username));
    if(c.username)card.append(safe("small","muted","@"+c.username));
    if(c.last_message_text)card.append(safe("p","muted",c.last_message_text));
    if(c.last_at)card.append(safe("small","muted",new Date(c.last_at).toLocaleString("ru-RU")));
