@@ -8,6 +8,7 @@ import (
  "crypto/subtle"
  "database/sql"
  "encoding/hex"
+ "encoding/csv"
  "encoding/json"
  "errors"
  "fmt"
@@ -94,6 +95,7 @@ func main() {
  mux.HandleFunc("/api/chats",a.chats)
  mux.HandleFunc("/api/messages",a.messages)
  mux.HandleFunc("/api/revisions",a.revisions)
+ mux.HandleFunc("/api/export",a.exportChat)
  mux.HandleFunc("/api/media",a.media)
  mux.HandleFunc("/api/revision-media",a.revisionMedia)
  mux.HandleFunc("/api/admin/overview",a.adminPanel)
@@ -264,7 +266,13 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
 }
 func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
  var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE AND (owner_user_id=$2 OR EXISTS(SELECT 1 FROM archive_entitlements e JOIN service_admins s ON s.telegram_user_id=e.admin_user_id AND s.is_active=TRUE AND s.license_expires_at>NOW() WHERE e.customer_user_id=business_accounts.customer_user_id AND e.admin_user_id=business_accounts.admin_user_id AND e.status='active' AND e.expires_at>NOW()))`,d.BusinessConnectionID,mustParseID(a.adminID)).Scan(&accountID);if err!=nil{return err}
- _,err=a.db.Exec(ctx,`UPDATE messages m SET is_deleted=TRUE,deleted_at=COALESCE(m.deleted_at,NOW()) FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);return err
+ tx,err:=a.db.Begin(ctx);if err!=nil{return err};defer tx.Rollback(ctx)
+ _,err=tx.Exec(ctx,`INSERT INTO message_revisions(account_id,chat_id,telegram_message_id,sender_name,direction,text,media_kind,media_file_id,media_file_name,media_mime_type,media_is_animated,media_bytes,sent_at,event_type)
+ SELECT m.account_id,m.chat_id,m.telegram_message_id,m.sender_name,m.direction,m.text,m.media_kind,m.media_file_id,m.media_file_name,m.media_mime_type,m.media_is_animated,m.media_bytes,m.sent_at,'deleted'
+ FROM messages m JOIN chats c ON c.id=m.chat_id
+ WHERE m.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3) AND m.is_deleted=FALSE`,accountID,d.Chat.ID,d.MessageIDs)
+ if err!=nil{return err}
+ _,err=tx.Exec(ctx,`UPDATE messages m SET is_deleted=TRUE,deleted_at=COALESCE(m.deleted_at,NOW()) FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);if err!=nil{return err};return tx.Commit(ctx)
 }
 func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{
  if a.adminID==""||a.adminID=="0"||a.token==""{http.Error(w,"authentication is not configured",503);return false}
@@ -517,4 +525,35 @@ func configureMiniAppMenu(token,miniURL,adminID string)error{
  // Remove any previously configured global button; expose the archive only to the administrator.
  if err=setButton(map[string]any{"menu_button":map[string]any{"type":"default"}});err!=nil{return err}
  return setButton(map[string]any{"chat_id":adminChatID,"menu_button":map[string]any{"type":"web_app","text":"Архив","web_app":map[string]string{"url":miniURL}}})
+}
+
+func (a *App) exportChat(w http.ResponseWriter,r *http.Request) {
+ if r.Method!=http.MethodGet { http.Error(w,"method not allowed",405); return }
+ if !a.authorize(w,r) { return }
+ cid,err:=strconv.ParseInt(r.URL.Query().Get("chat_id"),10,64)
+ if err!=nil || cid<=0 { http.Error(w,"invalid chat_id",400); return }
+ rows,err:=a.db.Query(r.Context(),`
+ SELECT m.telegram_message_id,m.sender_name,m.direction,m.text,m.media_kind,m.media_file_name,m.sent_at,m.edited_at,m.is_deleted,m.deleted_at
+ FROM messages m JOIN chats c ON c.id=m.chat_id JOIN business_accounts a ON a.id=c.account_id
+ WHERE c.id=$1 AND a.sharing_enabled=TRUE AND a.is_enabled=TRUE AND a.can_read_messages=TRUE
+ AND (a.owner_user_id=$2 OR a.customer_user_id=$2 OR EXISTS(
+   SELECT 1 FROM invited_customers ic JOIN archive_entitlements e
+   ON e.customer_user_id=ic.telegram_user_id AND e.admin_user_id=ic.admin_user_id
+   WHERE ic.telegram_user_id=a.customer_user_id AND ic.admin_user_id=a.admin_user_id
+     AND ($2=$3 OR ic.admin_user_id=$2) AND e.status='active' AND e.expires_at>NOW()
+     AND (e.plan='full' OR c.chat_type='private')
+ ))
+ ORDER BY m.sent_at ASC LIMIT 10000`,cid,mustUserID(r),mustParseID(a.adminID))
+ if err!=nil { http.Error(w,"database error",500); return };defer rows.Close()
+ w.Header().Set("Content-Type","text/csv; charset=utf-8")
+ w.Header().Set("Content-Disposition",fmt.Sprintf("attachment; filename=whos-chat-%d.csv",cid))
+ _,_=w.Write([]byte{0xEF,0xBB,0xBF})
+ writer:=csv.NewWriter(w);_ = writer.Write([]string{"Telegram message ID","Отправитель","Направление","Текст","Тип медиа","Имя файла","Отправлено","Изменено","Удалено","Дата удаления"})
+ for rows.Next(){var mid int64;var sender,dir,body,kind,file string;var sent time.Time;var edited,deletedAt sql.NullTime;var deleted bool
+  if err:=rows.Scan(&mid,&sender,&dir,&body,&kind,&file,&sent,&edited,&deleted,&deletedAt);err!=nil{http.Error(w,"database error",500);return}
+  ed:="";if edited.Valid{ed=edited.Time.Format(time.RFC3339)}
+  del:="";if deletedAt.Valid{del=deletedAt.Time.Format(time.RFC3339)}
+  _=writer.Write([]string{strconv.FormatInt(mid,10),sender,dir,body,kind,file,sent.Format(time.RFC3339),ed,strconv.FormatBool(deleted),del})
+ }
+ writer.Flush();if err:=writer.Error();err!=nil{return}
 }
