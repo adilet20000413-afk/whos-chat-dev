@@ -164,10 +164,17 @@ function bindGroupAndChannelPanel(prefix,refreshId){
   }catch(err){$(prefix+"Groups").replaceChildren(safe("div","empty",err.message));$(prefix+"Channels").replaceChildren(safe("div","empty",err.message))}
  })();
 }
+async function bindOwnerArchiveManagement(){
+ const select=$("ownerArchiveSelect"),stats=$("ownerArchiveStats"),clear=$("clearOwnerArchive");if(!select)return;
+ try{const accounts=await api("/api/accounts");accounts.forEach(a=>{const label=[a.first_name,a.username?"@"+a.username:""].filter(Boolean).join(" · ")||("Аккаунт "+a.id);select.append(new Option(label,String(a.id)))})}catch(err){stats.textContent=err.message}
+ async function refresh(){if(!select.value){stats.textContent="Выберите аккаунт.";clear.disabled=true;return}try{const d=await api("/api/archive?account_id="+encodeURIComponent(select.value));stats.textContent="Чатов: "+d.chats+" · Сообщений: "+d.messages+" · Архивирование: "+(d.sharing?"Включено":"Остановлено");clear.disabled=d.messages===0}catch(err){stats.textContent=err.message;clear.disabled=true}}
+ select.addEventListener("change",refresh);clear.addEventListener("click",async()=>{if(!select.value||!confirm("Удалить все сообщения архива этого аккаунта? Это действие нельзя отменить."))return;clear.disabled=true;try{const d=await api("/api/archive?account_id="+encodeURIComponent(select.value),{method:"DELETE"});alert("Удалено сообщений: "+d.deleted_messages);await refresh()}catch(err){alert(err.message);clear.disabled=false}});await refresh();
+}
 async function initializeArchivePanels(){
  if(me?.role==="owner"){
   bindPrivateChatPanel("owner","refreshOwnerPrivateChats");
   bindGroupAndChannelPanel("owner","refreshOwnerGroupChats");
+  bindOwnerArchiveManagement();
  }
  if(me?.role==="admin"){
   bindPrivateChatPanel("admin","refreshAdminPrivateChats");
