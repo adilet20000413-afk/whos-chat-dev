@@ -98,6 +98,12 @@ func (a *App) accountAllowed(ctx context.Context,uid int64,role string,accountID
  return allowed
 }
 
+func (a *App) chatAllowed(ctx context.Context,uid int64,role string,chatID int64) bool {
+ var allowed bool
+ err:=a.db.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM chats c JOIN business_accounts b ON b.id=c.account_id LEFT JOIN admin_licenses l ON l.id=b.assigned_admin_license_id WHERE c.id=$1 AND ($2='owner' OR (l.telegram_user_id=$3 AND l.status='active' AND l.expires_at>NOW() AND ((c.chat_type='private' AND l.allow_private_chats=TRUE) OR (c.chat_type IN ('group','supergroup','channel') AND l.allow_groups_channels=TRUE))))`,chatID,role,uid).Scan(&allowed)
+ return err==nil && allowed
+}
+
 func (a *App) customers(w http.ResponseWriter,r *http.Request) {
  if r.Method!=http.MethodGet { http.Error(w,"method not allowed",405); return }
  uid,role,ok:=a.authUser(w,r); if !ok{return}
