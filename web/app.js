@@ -61,8 +61,6 @@ boot=async function(){
  if(me?.role==="admin")bindPrivateChatPanel("admin","refreshAdminPrivateChats");
 };
 
-// Re-run initialization after binding the private-chat panel handlers.
-boot();
 
 async function renderGroupAndChannelChats(prefix){
  const select=$(prefix+"GroupAccountSelect"),groups=$(prefix+"Groups"),channels=$(prefix+"Channels");
