@@ -107,6 +107,46 @@ function bindPrivateChatPanel(prefix,refreshId){
  if(refresh)refresh.addEventListener("click",()=>renderPrivateChats(prefix));
  loadPrivateChats(prefix);
 }
+async function renderGroupAndChannelChats(prefix){
+ const select=$(prefix+"GroupAccountSelect"),groups=$(prefix+"Groups"),channels=$(prefix+"Channels");
+ if(!select||!groups||!channels)return;
+ if(!select.value){groups.replaceChildren(safe("div","empty","Выберите аккаунт."));channels.replaceChildren(safe("div","empty","Выберите аккаунт."));return}
+ groups.replaceChildren(safe("div","empty","Загружаем группы…"));
+ channels.replaceChildren(safe("div","empty","Загружаем каналы…"));
+ try{
+  const rows=await api("/api/chats?account_id="+encodeURIComponent(select.value));
+  const fill=(target,items,emptyText)=>{
+   target.replaceChildren();
+   if(!items.length){target.append(safe("div","empty",emptyText));return}
+   items.forEach(c=>{
+    const card=safe("button","adminCard chatCard",c.title||c.username||("Telegram ID: "+c.telegram_chat_id));
+    card.type="button";card.addEventListener("click",()=>openChat(c.id,c.title||c.username));
+    if(c.username)card.append(safe("small","muted","@"+c.username));
+    if(c.last_message_text)card.append(safe("p","muted",c.last_message_text));
+    if(c.last_at)card.append(safe("small","muted",new Date(c.last_at).toLocaleString("ru-RU")));
+    target.append(card);
+   });
+  };
+  fill(groups,rows.filter(c=>c.type==="group"||c.type==="supergroup"),"Групп пока нет.");
+  fill(channels,rows.filter(c=>c.type==="channel"),"Каналов пока нет.");
+ }catch(err){groups.replaceChildren(safe("div","empty",err.message));channels.replaceChildren(safe("div","empty",err.message))}
+}
+function bindGroupAndChannelPanel(prefix,refreshId){
+ const select=$(prefix+"GroupAccountSelect"),refresh=$(refreshId);
+ if(!select)return;
+ select.addEventListener("change",()=>renderGroupAndChannelChats(prefix));
+ if(refresh)refresh.addEventListener("click",()=>renderGroupAndChannelChats(prefix));
+ (async()=>{
+  try{
+   const accounts=await api("/api/accounts");
+   select.replaceChildren(new Option("Выберите аккаунт",""));
+   accounts.filter(a=>a.enabled&&a.sharing&&a.can_read_messages).forEach(a=>{
+    const label=[a.first_name,a.username?"@"+a.username:""].filter(Boolean).join(" · ")||("Аккаунт "+a.id);
+    select.append(new Option(label,String(a.id)));
+   });
+  }catch(err){$(prefix+"Groups").replaceChildren(safe("div","empty",err.message));$(prefix+"Channels").replaceChildren(safe("div","empty",err.message))}
+ })();
+}
 async function initializeArchivePanels(){
  if(me?.role==="owner"){
   bindPrivateChatPanel("owner","refreshOwnerPrivateChats");
