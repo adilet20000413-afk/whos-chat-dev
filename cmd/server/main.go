@@ -53,6 +53,7 @@ func main() {
  ttlMigration,err:=os.ReadFile(filepath.Join("migrations","002_ttl_media.sql")); if err!=nil { log.Fatalf("read TTL migration: %v",err) }; if _,err=db.Exec(ctx,string(ttlMigration)); err!=nil { log.Fatalf("apply TTL migration: %v",err) }
  adminMigration,err:=os.ReadFile(filepath.Join("migrations","003_admin_licenses.sql")); if err!=nil { log.Fatalf("read admin migration: %v",err) }; if _,err=db.Exec(ctx,string(adminMigration)); err!=nil { log.Fatalf("apply admin migration: %v",err) }
  permissionsMigration,err:=os.ReadFile(filepath.Join("migrations","004_admin_chat_permissions.sql")); if err!=nil { log.Fatalf("read permissions migration: %v",err) }; if _,err=db.Exec(ctx,string(permissionsMigration)); err!=nil { log.Fatalf("apply permissions migration: %v",err) }
+ historyMigration,err:=os.ReadFile(filepath.Join("migrations","005_message_history.sql")); if err!=nil { log.Fatalf("read history migration: %v",err) }; if _,err=db.Exec(ctx,string(historyMigration)); err!=nil { log.Fatalf("apply history migration: %v",err) }
  a:=&App{db:db,token:token,webhookSecret:secret,adminID:adminID}
  mux:=http.NewServeMux()
  mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){writeJSON(w,200,map[string]any{"ok":true,"service":"whos-chat"})})
@@ -64,6 +65,9 @@ func main() {
  mux.HandleFunc("/api/chats",a.chats)
  mux.HandleFunc("/api/messages",a.messages)
  mux.HandleFunc("/api/media",a.media)
+ mux.HandleFunc("/api/history",a.history)
+ mux.HandleFunc("/api/archive",a.archive)
+ mux.HandleFunc("/api/export",a.exportChat)
  mux.Handle("/",http.FileServer(http.Dir("web")))
  port:=os.Getenv("PORT"); if port=="" {port="8080"}
  srv:=&http.Server{Addr:":"+port,Handler:securityHeaders(mux),ReadHeaderTimeout:5*time.Second,IdleTimeout:60*time.Second}
@@ -140,6 +144,7 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
  var senderID any;sender:="";direction:="incoming"
  if m.From!=nil{senderID=m.From.ID;sender=strings.TrimSpace(m.From.FirstName+" "+m.From.LastName);if sender==""{sender=m.From.Username};if m.From.ID==ownerID{direction="outgoing"}}
  var editedAt any;if edited{editedAt=time.Now()}
+ if edited { _,err=a.db.Exec(ctx,`INSERT INTO message_history(message_id,event_type,old_text,new_text) SELECT id,'edited',text,$1 FROM messages WHERE account_id=$2 AND chat_id=$3 AND telegram_message_id=$4 AND (text<>$1 OR media_kind<>$5 OR media_file_id<>$6)`,body,accountID,chatID,m.MessageID,kind,file); if err!=nil{return err} }
  _,err=a.db.Exec(ctx,`INSERT INTO messages(account_id,chat_id,telegram_message_id,sender_user_id,sender_name,direction,text,media_kind,media_file_id,sent_at,edited_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,to_timestamp($10),$11) ON CONFLICT(account_id,chat_id,telegram_message_id) DO UPDATE SET text=EXCLUDED.text,media_kind=EXCLUDED.media_kind,media_file_id=EXCLUDED.media_file_id,edited_at=NOW()`,accountID,chatID,m.MessageID,senderID,sender,direction,body,kind,file,m.Date,editedAt)
  if err != nil { return err }
  // Experimental: archive only TTL metadata and media that Telegram exposes
@@ -162,6 +167,7 @@ func (a *App) saveBusinessMessage(ctx context.Context,m TGMessage,edited bool)er
 }
 func (a *App) markDeleted(ctx context.Context,d DeletedBusinessMessages)error{
  var accountID int64;err:=a.db.QueryRow(ctx,`SELECT id FROM business_accounts WHERE connection_id=$1 AND sharing_enabled=TRUE AND is_enabled=TRUE AND can_read_messages=TRUE`,d.BusinessConnectionID).Scan(&accountID);if err!=nil{return err}
+ _,err=a.db.Exec(ctx,`INSERT INTO message_history(message_id,event_type,old_text,new_text) SELECT m.id,'deleted',m.text,'[удалено]' FROM messages m JOIN chats c ON c.id=m.chat_id WHERE m.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);if err!=nil{return err}
  _,err=a.db.Exec(ctx,`UPDATE messages m SET text=CASE WHEN text='' THEN '[удалено]' ELSE text||' [удалено]' END,edited_at=NOW() FROM chats c WHERE m.chat_id=c.id AND c.account_id=$1 AND c.telegram_chat_id=$2 AND m.telegram_message_id=ANY($3)`,accountID,d.Chat.ID,d.MessageIDs);return err
 }
 func (a *App) authorize(w http.ResponseWriter,r *http.Request)bool{ _,_,ok:=a.authUser(w,r);return ok }
