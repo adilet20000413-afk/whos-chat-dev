@@ -94,8 +94,8 @@ func (a *App) saveConnection(ctx context.Context,c BusinessConnection)error{
  if err=tx.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM business_accounts WHERE connection_id=$1)`,c.ID).Scan(&exists); err!=nil{return err}
  if !exists {
   var count int
-  if err=tx.QueryRow(ctx,`SELECT COUNT(*) FROM business_accounts WHERE is_enabled=TRUE`).Scan(&count); err!=nil{return err}
-  if count>=3 { return errors.New("WHO'S CHAT supports at most three linked Business accounts") }
+  if err=tx.QueryRow(ctx,`SELECT COUNT(*) FROM business_accounts WHERE owner_user_id=$1 AND is_enabled=TRUE`,c.User.ID).Scan(&count); err!=nil{return err}
+  if count>=3 { return errors.New("a customer may link at most three Business accounts") }
  }
  _,err=tx.Exec(ctx,`INSERT INTO business_accounts(connection_id,owner_user_id,owner_username,owner_first_name,is_enabled,can_read_messages,can_reply,sharing_enabled)
  VALUES($1,$2,$3,$4,$5,$6,$7,FALSE)
