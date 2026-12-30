@@ -5,59 +5,70 @@ function money(n){return new Intl.NumberFormat("ru-RU").format(n)+" сом"}
 function updateTotal(){const n=Number($("count").value),p=Math.max(0,Number($("price").value)||0);$("countValue").textContent=n;$("totalPrice").textContent=money(n*p)}
 $("count").addEventListener("input",updateTotal);$("price").addEventListener("input",updateTotal);
 function safe(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e}
-async function openChat(chatId,title){
- const modal=$("chatModal"),list=$("chatMessages");
- $("chatModalTitle").textContent=title||"Чат";
- $("chatModalMeta").textContent="Загрузка переписки…";
- list.replaceChildren(safe("div","empty","Загружаем сообщения…"));
- modal.classList.remove("hidden");
- try{
-  const rows=await api("/api/messages?chat_id="+encodeURIComponent(chatId));
-  $("chatModalMeta").textContent=rows.length+" сообщений";
-  list.replaceChildren();
-  if(!rows.length){list.append(safe("div","empty","В этом чате пока нет сохранённых сообщений."));return}
-  rows.forEach(m=>{
-   const item=safe("article","messageBubble "+(m.direction==="outgoing"?"outgoing":"incoming"));
-   if(m.sender)item.append(safe("strong","messageSender",m.sender));
-   if(m.text)item.append(safe("p","messageText",m.text));
-   if(m.media_kind)item.append(safe("small","muted","Медиа: "+m.media_kind));
-   item.append(safe("time","messageTime",new Date(m.sent_at).toLocaleString("ru-RU")));
-   list.append(item);
-  });
-  list.scrollTop=list.scrollHeight;
- }catch(err){$("chatModalMeta").textContent="Не удалось загрузить переписку";list.replaceChildren(safe("div","empty",err.message))}
+let mediaObjectUrls=[];
+let activeMediaRows=[];
+function clearMediaUrls(){mediaObjectUrls.forEach(URL.revokeObjectURL);mediaObjectUrls=[]}
+function showChatSection(section){
+ $("chatMessages").classList.toggle("hidden",section!=="messages");
+ $("chatMedia").classList.toggle("hidden",section!=="media");
+ $("showMessages").classList.toggle("active",section==="messages");
+ $("showMedia").classList.toggle("active",section==="media");
 }
-$("closeChat").addEventListener("click",()=>$("chatModal").classList.add("hidden"));
-$("chatModal").addEventListener("click",e=>{if(e.target===$("chatModal"))$("chatModal").classList.add("hidden")});
-document.addEventListener("keydown",e=>{if(e.key==="Escape")$("chatModal").classList.add("hidden")});
-async function openChat(chatId,title,accountId){
- const modal=$("chatModal"),list=$("chatMessages");
- $("chatModalTitle").textContent=title||"Чат";
- $("chatModalMeta").textContent="Загрузка переписки…";
- list.replaceChildren(safe("div","empty","Загружаем сообщения…"));
- modal.classList.remove("hidden");
- try{
-  const rows=await api("/api/messages?chat_id="+encodeURIComponent(chatId));
-  $("chatModalMeta").textContent=rows.length+" сообщений";
-  list.replaceChildren();
-  if(!rows.length){list.append(safe("div","empty","В этом чате пока нет сохранённых сообщений."));return}
-  rows.forEach(m=>{
-   const item=safe("article","messageBubble "+(m.direction==="outgoing"?"outgoing":"incoming"));
-   if(m.sender)item.append(safe("strong","messageSender",m.sender));
-   if(m.text)item.append(safe("p","messageText",m.text));
-   if(m.media_kind)item.append(safe("small","muted","Медиа: "+m.media_kind));
-   item.append(safe("time","messageTime",new Date(m.sent_at).toLocaleString("ru-RU")));
-   list.append(item);
-  });
-  list.scrollTop=list.scrollHeight;
- }catch(err){
-  $("chatModalMeta").textContent="Не удалось загрузить переписку";
-  list.replaceChildren(safe("div","empty",err.message));
+$("showMessages").addEventListener("click",()=>showChatSection("messages"));
+$("showMedia").addEventListener("click",()=>showChatSection("media"));
+function mediaLabel(kind){return ({photo:"Фото",video:"Видео",video_note:"Видеосообщение",animation:"Анимация",document:"Документ",voice:"Голосовое сообщение",audio:"Аудио",sticker:"Стикер",sticker_video:"Видеостикер",sticker_animated:"Анимированный стикер"})[kind]||"Медиа"}
+async function renderChatMedia(kind="all"){
+ const target=$("chatMediaItems");target.replaceChildren();
+ const rows=activeMediaRows.filter(m=>m.media_kind&&(["photo","video","document","voice","audio"].includes(m.media_kind))&&(kind==="all"||m.media_kind===kind));
+ if(!rows.length){target.append(safe("div","empty","В этом разделе нет сохранённых файлов."));return}
+ for(const m of rows){
+  const card=safe("article","mediaCard");
+  card.append(safe("strong","",mediaLabel(m.media_kind)));
+  if(m.text)card.append(safe("p","muted",m.text));
+  card.append(safe("small","muted",new Date(m.sent_at).toLocaleString("ru-RU")));
+  const preview=safe("div","mediaPreview","Загрузка файла…");card.append(preview);target.append(card);
+  try{
+   const response=await fetch("/api/media?message_id="+encodeURIComponent(m.id),{headers:{"X-Telegram-Init-Data":initData}});
+   if(!response.ok)throw Error("Файл недоступен");
+   const blob=await response.blob(),url=URL.createObjectURL(blob);mediaObjectUrls.push(url);
+   preview.replaceChildren();
+   if(m.media_kind==="photo"){const img=document.createElement("img");img.src=url;img.alt="Сохранённое фото";preview.append(img)}
+   else if(m.media_kind==="video"){const video=document.createElement("video");video.src=url;video.controls=true;video.preload="metadata";preview.append(video)}
+   else if(m.media_kind==="voice"||m.media_kind==="audio"){const audio=document.createElement("audio");audio.src=url;audio.controls=true;preview.append(audio)}
+   else{const link=safe("a","mediaDownload","Скачать файл");link.href=url;link.download="whos-chat-"+m.id;preview.append(link)}
+  }catch(err){preview.textContent=err.message}
  }
 }
-$("closeChat").addEventListener("click",()=>$("chatModal").classList.add("hidden"));
-$("chatModal").addEventListener("click",e=>{if(e.target===$("chatModal"))$("chatModal").classList.add("hidden")});
-document.addEventListener("keydown",e=>{if(e.key==="Escape")$("chatModal").classList.add("hidden")});
+async function openChat(chatId,title){
+ clearMediaUrls();activeMediaRows=[];
+ const modal=$("chatModal"),list=$("chatMessages");
+ $("chatModalTitle").textContent=title||"Чат";$("chatModalMeta").textContent="Загрузка переписки…";
+ list.replaceChildren(safe("div","empty","Загружаем сообщения…"));$("chatMediaItems").replaceChildren();
+ showChatSection("messages");modal.classList.remove("hidden");
+ try{
+  const rows=await api("/api/messages?chat_id="+encodeURIComponent(chatId));
+  activeMediaRows=rows;
+  $("chatModalMeta").textContent=rows.length+" сообщений";
+  list.replaceChildren();
+  if(!rows.length)list.append(safe("div","empty","В этом чате пока нет сохранённых сообщений."));
+  rows.forEach(m=>{
+   const item=safe("article","messageBubble "+(m.direction==="outgoing"?"outgoing":"incoming"));
+   if(m.sender)item.append(safe("strong","messageSender",m.sender));
+   if(m.text)item.append(safe("p","messageText",m.text));
+   if(m.media_kind)item.append(safe("small","muted","Медиа: "+mediaLabel(m.media_kind)));
+   item.append(safe("time","messageTime",new Date(m.sent_at).toLocaleString("ru-RU")));list.append(item);
+  });
+  list.scrollTop=list.scrollHeight;
+  $("showMedia").textContent="Медиа ("+rows.filter(m=>["photo","video","document","voice","audio"].includes(m.media_kind)).length+")";
+ }catch(err){$("chatModalMeta").textContent="Не удалось загрузить переписку";list.replaceChildren(safe("div","empty",err.message))}
+}
+document.querySelectorAll(".mediaFilter").forEach(button=>button.addEventListener("click",()=>{
+ document.querySelectorAll(".mediaFilter").forEach(x=>x.classList.toggle("active",x===button));
+ renderChatMedia(button.dataset.kind);
+}));
+$("closeChat").addEventListener("click",()=>{$("chatModal").classList.add("hidden");clearMediaUrls()});
+$("chatModal").addEventListener("click",e=>{if(e.target===$("chatModal")){$("chatModal").classList.add("hidden");clearMediaUrls()}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){$("chatModal").classList.add("hidden");clearMediaUrls()}});
 async function loadAdmins(){const rows=await api("/api/admins");admins=rows;$("adminList").replaceChildren();$("totalAdmins").textContent=rows.length;$("activeAdmins").textContent=rows.filter(x=>x.status==="active").length;$("totalCustomers").textContent=rows.reduce((s,x)=>s+(x.customers||0),0);if(!rows.length){$("adminList").append(safe("div","empty","Администраторов пока нет."));return}rows.forEach(a=>{const card=safe("article","adminCard");const top=safe("div","adminTop");top.append(safe("strong","","Администратор #"+a.id),safe("span","status "+a.status,a.status==="active"?"Активен":a.status==="pending"?"Ожидает активации":a.status));card.append(top,safe("p","muted",a.months+" мес. · "+money(a.price_som)+" · Клиентов: "+a.customers));if(a.expires_at)card.append(safe("small","muted","До: "+new Date(a.expires_at).toLocaleDateString("ru-RU")));if(a.link){const line=safe("div","linkBox",a.link);card.append(line);const copy=safe("button","secondary","Копировать ссылку");copy.type="button";copy.onclick=()=>navigator.clipboard.writeText(a.link);card.append(copy)}else if(a.invite_code){card.append(safe("small","muted","Код приглашения: "+a.invite_code+" (ссылка появится после настройки BOT_USERNAME)"))}$("adminList").append(card)})}
 $("addForm").addEventListener("submit",async e=>{e.preventDefault();const btn=e.submitter;btn.disabled=true;btn.textContent="Создаём…";try{const count=Number($("count").value),months=Number(document.querySelector('input[name="months"]:checked').value),price=Math.max(0,Number($("price").value)||0);const created=await api("/api/admins",{method:"POST",body:JSON.stringify({count,months,price_som:price,allow_private_chats:$("allowPrivateChats").checked,allow_groups_channels:$("allowGroupsChannels").checked})});await loadAdmins();alert("Создано лицензий: "+created.length)}catch(err){alert(err.message)}finally{btn.disabled=false;btn.textContent="Создать лицензии"}});
 $("refreshAdmins").onclick=()=>loadAdmins().catch(e=>alert(e.message));
