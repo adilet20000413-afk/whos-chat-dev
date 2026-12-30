@@ -97,3 +97,15 @@ func (a *App) accountAllowed(ctx context.Context,uid int64,role string,accountID
  if role=="owner" { _=a.db.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM business_accounts WHERE id=$1)",accountID).Scan(&allowed) } else { _=a.db.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM business_accounts a JOIN admin_licenses l ON l.id=a.assigned_admin_license_id WHERE a.id=$1 AND l.telegram_user_id=$2 AND l.status='active' AND l.expires_at>NOW())",accountID,uid).Scan(&allowed) }
  return allowed
 }
+
+func (a *App) customers(w http.ResponseWriter,r *http.Request) {
+ if r.Method!=http.MethodGet { http.Error(w,"method not allowed",405); return }
+ _,role,ok:=a.authUser(w,r); if !ok{return}; if role!="owner" { http.Error(w,"owner only",403); return }
+ rows,err:=a.db.Query(r.Context(),"SELECT ca.customer_user_id,l.id,COALESCE(MAX(ba.owner_username),''),COALESCE(MAX(ba.owner_first_name),''),COUNT(ba.id) FROM customer_assignments ca JOIN admin_licenses l ON l.id=ca.admin_license_id LEFT JOIN business_accounts ba ON ba.owner_user_id=ca.customer_user_id GROUP BY ca.customer_user_id,l.id ORDER BY ca.customer_user_id")
+ if err!=nil { http.Error(w,"database error",500); return }; defer rows.Close()
+ out:=[]map[string]any{}
+ for rows.Next(){var uid,licenseID int64;var username,first string;var accounts int
+  if rows.Scan(&uid,&licenseID,&username,&first,&accounts)==nil{out=append(out,map[string]any{"telegram_id":uid,"admin_license_id":licenseID,"username":username,"first_name":first,"accounts":accounts})}
+ }
+ writeJSON(w,200,out)
+}
