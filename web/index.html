@@ -7,6 +7,12 @@
 <div class="panel"><div class="panelHead"><div><h2>Добавить администраторов</h2><p>Создайте от 1 до 10 личных лицензий</p></div><span class="panelIcon">＋</span></div>
 <form id="addForm"><label>Количество администраторов <strong id="countValue">1</strong></label><input id="count" type="range" min="1" max="10" value="1"><div class="rangeLabels"><span>1</span><span>10</span></div>
 <label>Срок лицензии</label><div class="choices"><label><input type="radio" name="months" value="1" checked><span>1 месяц</span></label><label><input type="radio" name="months" value="2"><span>2 месяца</span></label><label><input type="radio" name="months" value="3"><span>3 месяца</span></label></div>
+<label>Доступные разделы чатов</label>
+<div class="permissions">
+<label><input id="allowPrivateChats" type="checkbox" checked><span>👤 Личные чаты</span></label>
+<label><input id="allowGroupsChannels" type="checkbox" checked><span>📢 Каналы и группы</span></label>
+</div>
+<p class="hint">Выберите, какие типы чатов сможет просматривать администратор.</p>
 <label for="price">Цена за одного администратора (сом)</label><input id="price" type="number" min="0" step="1" value="0">
 <div class="total"><span>Общая сумма</span><b id="totalPrice">0 сом</b></div><button class="primary" type="submit">Создать лицензии</button><p class="hint">Каждому администратору будет создана отдельная личная ссылка. Администратор не сможет добавлять других администраторов.</p></form></div>
 <div class="panel"><div class="panelHead"><div><h2>Администраторы</h2><p>Статус лицензии и количество клиентов</p></div><button id="refreshAdmins" class="secondary" type="button">Обновить</button></div><div id="adminList" class="list"><div class="empty">Загрузка…</div></div></div><div class="panel"><div class="panelHead"><div><h2>Все клиенты</h2><p>Полный список клиентов всех администраторов</p></div><button id="refreshCustomers" class="secondary" type="button">Обновить</button></div><div id="customerList" class="list"><div class="empty">Загрузка…</div></div></div></section>
