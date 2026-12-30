@@ -60,3 +60,6 @@ boot=async function(){
  if(me?.role==="owner")bindPrivateChatPanel("owner","refreshOwnerPrivateChats");
  if(me?.role==="admin")bindPrivateChatPanel("admin","refreshAdminPrivateChats");
 };
+
+// Re-run initialization after binding the private-chat panel handlers.
+boot();
